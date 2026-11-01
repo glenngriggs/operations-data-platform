@@ -1,0 +1,4 @@
+role_id,role_name,is_direct_care
+DSP,Direct support professional,true
+HM,House manager,false
+RN,Nurse,true
