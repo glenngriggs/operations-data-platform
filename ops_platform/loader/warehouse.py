@@ -130,9 +130,12 @@ class DuckDBWarehouse:
         self._con.execute(
             f"create or replace temp table staged_events as select * from raw.{table} limit 0"
         )
-        self._con.executemany(
-            "insert into staged_events values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            [(*astuple(r), loaded_at) for r in rows],
+        # DuckDB's executemany runs one statement per row; one multi-row insert is about
+        # ten times faster for a poll of a few hundred messages.
+        placeholders = ", ".join(["(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"] * len(rows))
+        self._con.execute(
+            f"insert into staged_events values {placeholders}",
+            [value for r in rows for value in (*astuple(r), loaded_at)],
         )
         inserted = self._con.execute(INSERT_NEW_EVENTS.format(table=table)).fetchone()
         return inserted[0] if inserted else 0
