@@ -1,0 +1,30 @@
+name: operations
+version: "1.0.0"
+profile: operations
+config-version: 2
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+
+models:
+  operations:
+    staging:
+      +schema: staging
+      +materialized: view
+    intermediate:
+      +schema: intermediate
+      +materialized: view
+    marts:
+      +schema: marts
+      +materialized: table
+
+seeds:
+  operations:
+    +schema: staging
+
+vars:
+  # dim_date covers whole years around the data so Power BI time intelligence works.
+  dim_date_start: "2020-01-01"
+  dim_date_end: "2030-12-31"

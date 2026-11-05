@@ -1,0 +1,58 @@
+version: 2
+
+seeds:
+  - name: regions
+    description: Operating regions. Reference data, edited by hand.
+    columns:
+      - name: region_id
+        description: Short region code.
+        data_tests: [unique, not_null]
+      - name: region_name
+        description: Display name of the region.
+        data_tests: [not_null]
+
+  - name: locations
+    description: Group homes. The generator reads this file too, for capacity and region.
+    config:
+      column_types:
+        capacity: integer
+        opened_on: date
+    columns:
+      - name: location_id
+        description: Location code, also the Kafka message key.
+        data_tests: [unique, not_null]
+      - name: location_name
+        description: Display name of the home.
+        data_tests: [not_null]
+      - name: region_id
+        description: Region the home belongs to.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('regions')
+                field: region_id
+      - name: state
+        description: Two-letter US state code.
+        data_tests: [not_null]
+      - name: capacity
+        description: Licensed number of beds.
+        data_tests: [not_null]
+      - name: opened_on
+        description: Date the home opened.
+
+  - name: staff_roles
+    description: Staff roles that work shifts.
+    config:
+      column_types:
+        is_direct_care: boolean
+    columns:
+      - name: role_id
+        description: Role code used on shift events.
+        data_tests: [unique, not_null]
+      - name: role_name
+        description: Display name of the role.
+        data_tests: [not_null]
+      - name: is_direct_care
+        description: True for roles that provide hands-on support to residents.
+        data_tests: [not_null]

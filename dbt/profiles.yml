@@ -1,0 +1,20 @@
+# The target follows WAREHOUSE, the same variable the loader reads.
+operations:
+  target: "{{ env_var('WAREHOUSE', 'duckdb') }}"
+  outputs:
+    duckdb:
+      type: duckdb
+      path: "{{ env_var('DUCKDB_PATH', 'data/ops.duckdb') }}"
+      threads: 4
+
+    snowflake:
+      type: snowflake
+      account: "{{ env_var('SNOWFLAKE_ACCOUNT', '') }}"
+      user: "{{ env_var('SNOWFLAKE_TRANSFORMER_USER', '') }}"
+      private_key_path: "{{ env_var('SNOWFLAKE_TRANSFORMER_PRIVATE_KEY_PATH', '') }}"
+      private_key_passphrase: "{{ env_var('SNOWFLAKE_PRIVATE_KEY_PASSPHRASE', '') }}"
+      role: "{{ env_var('SNOWFLAKE_TRANSFORMER_ROLE', 'OPS_TRANSFORMER') }}"
+      warehouse: "{{ env_var('SNOWFLAKE_WAREHOUSE', 'OPS_WH') }}"
+      database: "{{ env_var('SNOWFLAKE_DATABASE', 'OPS') }}"
+      schema: staging
+      threads: 4
