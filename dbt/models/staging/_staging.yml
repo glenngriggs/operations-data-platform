@@ -1,0 +1,177 @@
+version: 2
+
+models:
+  - name: stg_resident_events
+    description: Resident admissions, discharges and transfers, one row per event, payload parsed.
+    columns:
+      - name: event_id
+        description: Event UUID.
+        data_tests: [unique, not_null]
+      - name: event_type
+        description: resident_admitted, resident_discharged or resident_transferred.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [resident_admitted, resident_discharged, resident_transferred]
+      - name: occurred_at
+        description: When the event happened, UTC.
+        data_tests: [not_null]
+      - name: location_id
+        description: Location of the event. For a transfer, the location the resident left.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_locations')
+                field: location_id
+      - name: resident_id
+        description: Synthetic resident ID.
+        data_tests: [not_null]
+      - name: to_location_id
+        description: Destination of a transfer. Null for other event types.
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('stg_locations')
+                field: location_id
+      - name: discharge_reason
+        description: Why the resident left. Set on discharges only.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [family_home, other_provider, independent_living, other]
+      - name: loaded_at
+        description: When the loader wrote the event, UTC.
+        data_tests: [not_null]
+
+  - name: stg_shift_events
+    description: Shift starts and ends, one row per event, payload parsed.
+    columns:
+      - name: event_id
+        description: Event UUID.
+        data_tests: [unique, not_null]
+      - name: event_type
+        description: shift_started or shift_ended.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [shift_started, shift_ended]
+      - name: occurred_at
+        description: Actual start or end time of the shift, UTC.
+        data_tests: [not_null]
+      - name: location_id
+        description: Location where the shift was worked.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_locations')
+                field: location_id
+      - name: shift_id
+        description: ID shared by a shift's start and end events.
+        data_tests: [not_null]
+      - name: staff_id
+        description: Synthetic staff ID.
+        data_tests: [not_null]
+      - name: role_id
+        description: Role the staff member worked the shift in.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_staff_roles')
+                field: role_id
+      - name: scheduled_start
+        description: Planned start, UTC. Set on shift_started only.
+      - name: scheduled_end
+        description: Planned end, UTC. Set on shift_started only.
+      - name: loaded_at
+        description: When the loader wrote the event, UTC.
+        data_tests: [not_null]
+
+  - name: stg_incident_events
+    description: Reported incidents, one row per event, payload parsed. No free-text details.
+    columns:
+      - name: event_id
+        description: Event UUID.
+        data_tests: [unique, not_null]
+      - name: occurred_at
+        description: When the incident happened, UTC.
+        data_tests: [not_null]
+      - name: location_id
+        description: Location where the incident happened.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_locations')
+                field: location_id
+      - name: incident_id
+        description: Incident ID from the reporting system.
+        data_tests: [unique, not_null]
+      - name: resident_id
+        description: Resident involved.
+        data_tests: [not_null]
+      - name: category
+        description: Kind of incident.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [fall, medication_error, behavioral, injury, elopement, property_damage, other]
+      - name: severity
+        description: low, medium, high or critical.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [low, medium, high, critical]
+      - name: loaded_at
+        description: When the loader wrote the event, UTC.
+        data_tests: [not_null]
+
+  - name: stg_regions
+    description: Regions from the seed file.
+    columns:
+      - name: region_id
+        description: Short region code.
+        data_tests: [unique, not_null]
+      - name: region_name
+        description: Display name of the region.
+
+  - name: stg_locations
+    description: Group homes from the seed file, with types applied.
+    columns:
+      - name: location_id
+        description: Location code.
+        data_tests: [unique, not_null]
+      - name: location_name
+        description: Display name of the home.
+      - name: region_id
+        description: Region the home belongs to.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_regions')
+                field: region_id
+      - name: state
+        description: Two-letter US state code.
+      - name: capacity
+        description: Licensed number of beds.
+        data_tests: [not_null]
+      - name: opened_on
+        description: Date the home opened.
+
+  - name: stg_staff_roles
+    description: Staff roles from the seed file.
+    columns:
+      - name: role_id
+        description: Role code.
+        data_tests: [unique, not_null]
+      - name: role_name
+        description: Display name of the role.
+      - name: is_direct_care
+        description: True for roles that provide hands-on support to residents.

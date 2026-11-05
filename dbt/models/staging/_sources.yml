@@ -1,0 +1,62 @@
+version: 2
+
+sources:
+  - name: raw
+    description: Append-only tables written by the Kafka loader. One row per event_id.
+    schema: raw
+    config:
+      loaded_at_field: loaded_at
+      # Freshness measures whether the loader is running, not how late events are.
+      # The DAG loads hourly, so two hours without a load is worth a look.
+      freshness:
+        warn_after: {count: 2, period: hour}
+        error_after: {count: 12, period: hour}
+    tables:
+      - name: resident_events
+        description: Messages from the ops.residents topic (admissions, discharges, transfers).
+        columns: &raw_columns
+          - name: event_id
+            description: Event UUID set by the producer. The loader skips IDs it already has.
+          - name: event_type
+            description: Kind of event, which decides the fields in the payload.
+          - name: schema_version
+            description: Version of the event schema the payload follows.
+          - name: occurred_at
+            description: When the event happened, UTC.
+          - name: location_id
+            description: Location the event belongs to; the Kafka message key.
+          - name: payload
+            description: The original message as JSON text.
+          - name: kafka_topic
+            description: Topic the message was read from.
+          - name: kafka_partition
+            description: Partition the message was read from.
+          - name: kafka_offset
+            description: Offset of the message in its partition.
+          - name: loaded_at
+            description: When the loader wrote the row, UTC.
+      - name: shift_events
+        description: Messages from the ops.shifts topic (shift starts and ends).
+        columns: *raw_columns
+      - name: incident_events
+        description: Messages from the ops.incidents topic.
+        columns: *raw_columns
+      - name: rejected_events
+        description: Messages that failed validation, kept with the error for review.
+        config:
+          freshness: null
+        columns:
+          - name: kafka_topic
+            description: Topic the message was read from.
+          - name: kafka_partition
+            description: Partition the message was read from.
+          - name: kafka_offset
+            description: Offset of the message in its partition.
+          - name: message_key
+            description: Message key as text, if there was one.
+          - name: payload
+            description: Message value as text.
+          - name: error
+            description: Why the message was rejected.
+          - name: loaded_at
+            description: When the loader wrote the row, UTC.
