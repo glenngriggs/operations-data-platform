@@ -1,0 +1,72 @@
+version: 2
+
+models:
+  - name: int_resident_stays
+    description: >
+      One row per stay of a resident at a location, built from admissions, transfers and
+      discharges ordered by occurred_at. A stay with no end is still open.
+    columns:
+      - name: stay_id
+        description: The event_id of the admission or transfer that started the stay.
+        data_tests: [unique, not_null]
+      - name: resident_id
+        description: Synthetic resident ID.
+        data_tests: [not_null]
+      - name: location_id
+        description: Location of the stay.
+        data_tests: [not_null]
+      - name: started_at
+        description: When the resident arrived, UTC.
+        data_tests: [not_null]
+      - name: start_reason
+        description: admitted or transferred_in.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [admitted, transferred_in]
+      - name: ended_at
+        description: When the resident left, UTC. Null while the stay is open.
+      - name: end_reason
+        description: discharged or transferred_out. Null while the stay is open.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [discharged, transferred_out]
+
+  - name: int_shifts
+    description: One row per shift with scheduled and actual times.
+    columns:
+      - name: shift_id
+        description: Shift ID from the shift events.
+        data_tests: [unique, not_null]
+      - name: location_id
+        description: Location where the shift was worked.
+        data_tests: [not_null]
+      - name: staff_id
+        description: Synthetic staff ID.
+        data_tests: [not_null]
+      - name: role_id
+        description: Role the shift was worked in.
+        data_tests: [not_null]
+      - name: shift_date
+        description: UTC date of the scheduled start. The day the shift counts toward.
+        data_tests: [not_null]
+      - name: scheduled_start
+        description: Planned start, UTC.
+        data_tests: [not_null]
+      - name: scheduled_end
+        description: Planned end, UTC.
+        data_tests: [not_null]
+      - name: actual_start
+        description: When the shift actually started, UTC.
+        data_tests: [not_null]
+      - name: actual_end
+        description: When the shift actually ended, UTC. Null if it has not ended yet.
+      - name: is_completed
+        description: True once the shift has an end event.
+        data_tests: [not_null]
+      - name: scheduled_hours
+        description: Hours between scheduled start and end.
+        data_tests: [not_null]
+      - name: worked_hours
+        description: Hours between actual start and end. Null until the shift ends.
