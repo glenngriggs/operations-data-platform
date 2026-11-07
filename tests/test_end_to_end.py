@@ -27,7 +27,7 @@ pytestmark = [
 ]
 
 
-def dbt(env: dict[str, str], tmp_path: Path, *args: str) -> None:
+def dbt(env: dict[str, str], tmp_path: Path, *args: str) -> str:
     # A subprocess, as Airflow runs it. dbt-duckdb also keeps its connection open
     # in-process, which would block the test from reading the file afterwards.
     result = subprocess.run(
@@ -41,6 +41,7 @@ def dbt(env: dict[str, str], tmp_path: Path, *args: str) -> None:
         env=env, capture_output=True, text=True,
     )  # fmt: skip
     assert result.returncode == 0, f"dbt {' '.join(args)} failed:\n{result.stdout[-3000:]}"
+    return result.stdout
 
 
 @pytest.fixture(scope="module")
@@ -59,6 +60,8 @@ def warehouse_path(tmp_path_factory):
     env = os.environ | {"WAREHOUSE": "duckdb", "DUCKDB_PATH": str(path)}
     dbt(env, tmp_path, "build")
     dbt(env, tmp_path, "source", "freshness")
+    summary = dbt(env, tmp_path, "run-operation", "quality_summary")
+    assert "occupancy" in summary and "0 messages set aside" in summary
     return path
 
 
