@@ -6,6 +6,10 @@ models:
       Occupancy by location and day. Census is a midnight census: residents present at
       the end of the day (UTC). Covers every day from the first to the last event, for
       every location open on that day. Sum census to get resident days.
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [location_id, date_day]
     columns:
       - name: location_id
         description: Location. Joins to dim_location.
@@ -25,7 +29,11 @@ models:
                 field: date_day
       - name: census
         description: Residents at the location at the end of the day. Sums to resident days.
-        data_tests: [not_null]
+        data_tests:
+          - not_null
+          - not_greater_than:
+              arguments:
+                other_column: capacity
       - name: capacity
         description: Licensed beds that day. Sums to available bed days.
         data_tests: [not_null]
@@ -49,6 +57,10 @@ models:
     description: >
       Scheduled and worked hours by location, day and role. A shift counts toward the
       day of its scheduled start. Hours include completed shifts only.
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [location_id, date_day, role_id]
     columns:
       - name: location_id
         description: Location. Joins to dim_location.
@@ -79,7 +91,11 @@ models:
         data_tests: [not_null]
       - name: completed_shift_count
         description: Shifts that have also ended.
-        data_tests: [not_null]
+        data_tests:
+          - not_null
+          - not_greater_than:
+              arguments:
+                other_column: shift_count
       - name: scheduled_hours
         description: Scheduled hours of completed shifts.
         data_tests: [not_null]

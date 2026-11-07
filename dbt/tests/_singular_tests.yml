@@ -1,0 +1,11 @@
+version: 2
+
+data_tests:
+  - name: assert_no_discharge_before_admission
+    description: No discharge or transfer for a resident before their first admission.
+  - name: assert_no_overlapping_stays
+    description: A resident's stays never overlap.
+  - name: assert_shifts_end_after_start
+    description: Every shift ends after it starts, both as scheduled and as worked.
+  - name: assert_incidents_only_for_present_residents
+    description: Incidents only involve residents living at that location at the time.
