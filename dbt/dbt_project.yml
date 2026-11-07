@@ -26,5 +26,6 @@ seeds:
 
 vars:
   # dim_date covers whole years around the data so Power BI time intelligence works.
+  # The end date is exclusive.
   dim_date_start: "2020-01-01"
-  dim_date_end: "2030-12-31"
+  dim_date_end: "2031-01-01"

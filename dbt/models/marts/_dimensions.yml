@@ -1,0 +1,65 @@
+version: 2
+
+models:
+  - name: dim_date
+    description: One row per calendar day from the dim_date_start var up to, not including, dim_date_end.
+    columns:
+      - name: date_day
+        description: The date. Mark this column as the date key in Power BI.
+        data_tests: [unique, not_null]
+      - name: year
+        description: Calendar year.
+      - name: quarter
+        description: Calendar quarter, 1 to 4.
+      - name: month
+        description: Month number, 1 to 12.
+      - name: month_name
+        description: Full month name in English.
+      - name: day_of_month
+        description: Day of the month, 1 to 31.
+      - name: day_of_week
+        description: ISO weekday, 1 for Monday to 7 for Sunday.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3, 4, 5, 6, 7]
+                quote: false
+      - name: day_name
+        description: Full weekday name in English.
+      - name: is_weekend
+        description: True on Saturday and Sunday.
+      - name: week_start
+        description: The Monday that starts the ISO week.
+
+  - name: dim_location
+    description: One row per group home, with its region.
+    columns:
+      - name: location_id
+        description: Location code.
+        data_tests: [unique, not_null]
+      - name: location_name
+        description: Display name of the home.
+      - name: region_id
+        description: Region code.
+        data_tests: [not_null]
+      - name: region_name
+        description: Region display name.
+        data_tests: [not_null]
+      - name: state
+        description: Two-letter US state code.
+      - name: capacity
+        description: Licensed number of beds.
+        data_tests: [not_null]
+      - name: opened_on
+        description: Date the home opened.
+
+  - name: dim_staff_role
+    description: One row per staff role.
+    columns:
+      - name: role_id
+        description: Role code.
+        data_tests: [unique, not_null]
+      - name: role_name
+        description: Display name of the role.
+      - name: is_direct_care
+        description: True for roles that provide hands-on support to residents.
