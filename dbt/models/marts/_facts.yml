@@ -1,0 +1,138 @@
+version: 2
+
+models:
+  - name: fct_census_daily
+    description: >
+      Occupancy by location and day. Census is a midnight census: residents present at
+      the end of the day (UTC). Covers every day from the first to the last event, for
+      every location open on that day. Sum census to get resident days.
+    columns:
+      - name: location_id
+        description: Location. Joins to dim_location.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_location')
+                field: location_id
+      - name: date_day
+        description: The day. Joins to dim_date.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_day
+      - name: census
+        description: Residents at the location at the end of the day. Sums to resident days.
+        data_tests: [not_null]
+      - name: capacity
+        description: Licensed beds that day. Sums to available bed days.
+        data_tests: [not_null]
+      - name: available_beds
+        description: capacity minus census.
+        data_tests: [not_null]
+      - name: admissions
+        description: Admissions at the location during the day.
+        data_tests: [not_null]
+      - name: discharges
+        description: Discharges from the location during the day.
+        data_tests: [not_null]
+      - name: transfers_in
+        description: Residents transferred in from another location during the day.
+        data_tests: [not_null]
+      - name: transfers_out
+        description: Residents transferred to another location during the day.
+        data_tests: [not_null]
+
+  - name: fct_shift_coverage
+    description: >
+      Scheduled and worked hours by location, day and role. A shift counts toward the
+      day of its scheduled start. Hours include completed shifts only.
+    columns:
+      - name: location_id
+        description: Location. Joins to dim_location.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_location')
+                field: location_id
+      - name: date_day
+        description: Day of the scheduled start. Joins to dim_date.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_day
+      - name: role_id
+        description: Role. Joins to dim_staff_role.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_staff_role')
+                field: role_id
+      - name: shift_count
+        description: Shifts that started, completed or not.
+        data_tests: [not_null]
+      - name: completed_shift_count
+        description: Shifts that have also ended.
+        data_tests: [not_null]
+      - name: scheduled_hours
+        description: Scheduled hours of completed shifts.
+        data_tests: [not_null]
+      - name: worked_hours
+        description: Actual hours of completed shifts, from start event to end event.
+        data_tests: [not_null]
+
+  - name: fct_incidents
+    description: One row per reported incident. Category and severity only; no clinical details.
+    columns:
+      - name: incident_id
+        description: Incident ID.
+        data_tests: [unique, not_null]
+      - name: event_id
+        description: The event that reported the incident.
+        data_tests: [unique, not_null]
+      - name: location_id
+        description: Location. Joins to dim_location.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_location')
+                field: location_id
+      - name: resident_id
+        description: Synthetic resident ID.
+        data_tests: [not_null]
+      - name: occurred_at
+        description: When the incident happened, UTC.
+        data_tests: [not_null]
+      - name: incident_date
+        description: UTC date of the incident. Joins to dim_date.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_day
+      - name: category
+        description: Kind of incident.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [fall, medication_error, behavioral, injury, elopement, property_damage, other]
+      - name: severity
+        description: low, medium, high or critical.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [low, medium, high, critical]
+      - name: severity_rank
+        description: Severity as a number from 1 (low) to 4 (critical), for sorting.
+        data_tests: [not_null]
+      - name: is_serious
+        description: True for high and critical incidents.
+        data_tests: [not_null]
