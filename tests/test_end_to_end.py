@@ -10,11 +10,11 @@ from pathlib import Path
 import duckdb
 import pytest
 
+from ops_platform.backfill import InMemoryConsumer, to_messages
 from ops_platform.generator.simulation import Simulation
 from ops_platform.loader.batch import Limits, run_batch
 from ops_platform.loader.warehouse import DuckDBWarehouse
 from ops_platform.reference import load_locations
-from tests.fakes import FakeConsumer, to_messages
 
 # Next to the running interpreter first, so the test uses the virtualenv's dbt.
 DBT = shutil.which("dbt", path=str(Path(sys.executable).parent)) or shutil.which("dbt")
@@ -53,7 +53,7 @@ def warehouse_path(tmp_path_factory):
 
     wh = DuckDBWarehouse(str(path))
     wh.ensure_tables()
-    result = run_batch(FakeConsumer(to_messages(events)), wh, Limits(10**6, 60, 0))
+    result = run_batch(InMemoryConsumer(to_messages(events)), wh, Limits(10**6, 60, 0))
     wh.close()
     assert result.inserted == len(events)
 

@@ -2,11 +2,12 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from ops_platform.backfill import InMemoryMessage, to_messages
 from ops_platform.generator.simulation import Simulation
 from ops_platform.loader.batch import Limits, run_batch
 from ops_platform.loader.warehouse import DuckDBWarehouse
 from ops_platform.reference import load_locations
-from tests.fakes import FakeConsumer, FakeMessage, to_messages
+from tests.fakes import FakeConsumer
 
 START = datetime(2026, 1, 1, tzinfo=UTC)
 LIMITS = Limits(max_messages=1_000_000, max_seconds=60, idle_seconds=0, poll_size=200)
@@ -85,7 +86,7 @@ def test_reloading_the_same_messages_adds_nothing(events, warehouse):
 
 def test_duplicate_inside_one_batch_is_stored_once(events, warehouse):
     first = to_messages(events[:1])[0]
-    copy = FakeMessage(first.topic(), first.partition(), 1, first.key(), first.value())
+    copy = InMemoryMessage(first.topic(), first.partition(), 1, first.key(), first.value())
 
     result = run_batch(FakeConsumer([first, copy]), warehouse, LIMITS)
 
@@ -133,8 +134,8 @@ def test_crash_mid_run_loses_and_duplicates_nothing(events, warehouse):
 
 def test_invalid_messages_are_set_aside_and_committed(events, warehouse):
     good = to_messages(events[:1])[0]
-    garbage = FakeMessage("ops.shifts", 0, 5, b"LOC-NE-01", b"{not json")
-    misrouted = FakeMessage("ops.incidents", 0, 0, None, good.value())
+    garbage = InMemoryMessage("ops.shifts", 0, 5, b"LOC-NE-01", b"{not json")
+    misrouted = InMemoryMessage("ops.incidents", 0, 0, None, good.value())
     consumer = FakeConsumer([good, garbage, misrouted])
 
     result = run_batch(consumer, warehouse, LIMITS)
