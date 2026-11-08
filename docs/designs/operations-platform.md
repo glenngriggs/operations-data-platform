@@ -26,14 +26,15 @@ short data quality summary.
 ```
 .
 ├── ops_platform/
-│   ├── events.py            # Pydantic event models shared by generator and loader
+│   ├── events.py            # Pydantic event models and topic mapping, shared by both sides
 │   ├── reference.py         # Reads locations and roles from the dbt seeds
-│   ├── topics.py            # Event type to topic mapping
+│   ├── settings.py          # Environment variable and logging helpers
 │   ├── generator/           # Simulation rules, Kafka publisher, CLI
 │   ├── loader/              # Warehouse interface, DuckDB and Snowflake, batch loop, CLI
-│   └── quality.py           # Data quality summary run at the end of the DAG
-├── dbt/                     # dbt project: seeds, staging, intermediate, marts, tests
-├── airflow/dags/            # The pipeline DAG
+│   └── backfill.py          # Backfill straight into the warehouse, without Kafka
+├── dbt/                     # dbt project: seeds, staging, intermediate, marts, tests,
+│                            # and the quality_summary operation
+├── dags/                    # The Airflow DAG
 ├── snowflake/setup.sql      # Warehouse, database, schemas, roles, grants
 ├── docker/                  # Dockerfiles for the generator and Airflow
 ├── docker-compose.yml       # Kafka (KRaft), generator, Airflow
@@ -131,18 +132,21 @@ loader then skips as duplicates.
 
 ## Loader
 
-- Runs as a bounded batch: it stops after `LOADER_MAX_MESSAGES` messages or when no
-  message arrives for `LOADER_IDLE_TIMEOUT_SECONDS`. Airflow can schedule it and see it
-  finish, which a long-running consumer would not allow.
+- Runs as a bounded batch: it stops after `LOADER_MAX_MESSAGES` messages, after
+  `LOADER_MAX_SECONDS`, or when no message arrives for `LOADER_IDLE_SECONDS`. Airflow can
+  schedule it and see it finish, which a long-running consumer would not allow. The time
+  limit matters in continuous mode, where a slow trickle of events would otherwise never
+  leave the consumer idle.
 - Auto commit is off. For each polled batch it writes to the warehouse first and commits
   the Kafka offsets only after the write succeeds (at-least-once). A crash between write
   and commit re-delivers the batch.
 - Writes are idempotent on `event_id`: rows go to a temporary table and are inserted only
   when the `event_id` is not already in the raw table. Re-delivered batches and repeated
   backfills add nothing.
-- Each message is validated against the same Pydantic models the generator uses. A
-  message that fails validation goes to `raw.rejected_events` with the error and its
-  Kafka coordinates, so one bad message cannot block a partition.
+- Each message is validated against the same Pydantic models the generator uses, and its
+  event type must belong to the topic it arrived on. A message that fails goes to
+  `raw.rejected_events` with the error and its Kafka coordinates, and its offset is
+  committed like any other, so one bad message cannot block a partition.
 - The raw tables store the envelope as typed columns plus the original message as
   `payload` text, and Kafka topic, partition, offset and `loaded_at`. Raw is append only
   and keeps exactly what was received, so staging can be rebuilt at any time.
@@ -158,9 +162,16 @@ loader then skips as duplicates.
 
 The loader talks to a small `Warehouse` protocol (`ensure_tables`, `insert_events`,
 `insert_rejected`, `close`) with two implementations, DuckDB and Snowflake. They share
-the same insert SQL. The Snowflake connector is switched to `qmark` binding so the SQL
-text is identical, and only connection setup and DDL types differ. `WAREHOUSE=duckdb` or
-`WAREHOUSE=snowflake` picks one.
+the DDL and the insert SQL: Snowflake's `TIMESTAMP` is `TIMESTAMP_NTZ`, which matches
+DuckDB's, and the Snowflake connection uses `qmark` binding so the placeholders match.
+What differs is connecting, and how rows reach the temporary table: Snowflake binds an
+`executemany` as one array insert, while DuckDB runs `executemany` row by row, so the
+DuckDB version sends one multi-row `INSERT` per poll instead (a 90-day backfill went from
+about 10 seconds to under 2 on a laptop). `WAREHOUSE=duckdb` or `WAREHOUSE=snowflake`
+picks one.
+
+The Snowflake version has not been run against a live account in this project; the
+DuckDB version is what the tests and CI exercise.
 
 ## dbt
 
@@ -213,10 +224,12 @@ still sums to location and day.
 
 ### Tests
 
-- Generic: `unique`, `not_null`, `relationships`, `accepted_values` on every key and
-  enum, and a combined-key uniqueness test on each fact grain.
-- Custom generic test `not_greater_than` (census never exceeds capacity, worked hours
-  within a shift's actual span).
+- Built-in: `unique`, `not_null`, `relationships`, `accepted_values` on every key and
+  enum.
+- Custom generic tests, written in the project rather than pulled from a package so
+  `dbt deps` is not needed: `unique_combination_of_columns` on each fact grain, and
+  `not_greater_than` for census never exceeding capacity and completed shifts never
+  exceeding started shifts.
 - Singular tests: no discharge or transfer before admission, no overlapping stays for a
   resident, shifts end after they start, incidents only for residents present.
 - Source freshness on `loaded_at`, which measures whether the loader is running. Event
@@ -228,7 +241,7 @@ still sums to location and day.
 One DAG, hourly, no catchup:
 
 ```
-load_batch ─▶ source_freshness ─▶ dbt_seed ─▶ build_staging ─▶ build_intermediate ─▶ build_marts ─▶ quality_summary
+load_batch ─▶ source_freshness ─▶ build_seeds ─▶ build_staging ─▶ build_intermediate ─▶ build_marts ─▶ quality_summary
 ```
 
 Each task is a `BashOperator` calling the same CLI commands a developer runs by hand.
@@ -237,26 +250,57 @@ This keeps the DAG small and makes every step reproducible outside Airflow. Spli
 test stops the marts from being rebuilt on bad data. `max_active_runs=1` because DuckDB
 allows one writer at a time.
 
+- Layers are built with `--indirect-selection buildable`, so a test that reads models
+  from two layers (incidents against stays) runs in the later layer, once both exist.
+- The quality summary is a dbt operation (`dbt run-operation quality_summary`), not a
+  Python script. It logs row counts and last load time per raw table, rejected messages,
+  and the last week's KPIs. Running it through dbt means it works on both warehouses
+  with the transformer's connection, with no second set of connection code.
+- The DAG lives in `dags/` rather than `airflow/dags/`. A top-level `airflow` folder
+  shadows the real `airflow` package when tests import it.
+
 ## Snowflake
 
-`snowflake/setup.sql` creates a warehouse, the `OPS` database, `RAW`, `ANALYTICS`
-schemas and three roles:
+`snowflake/setup.sql` creates an extra-small warehouse that suspends after a minute, the
+`OPS` database, one schema per layer (`RAW`, `STAGING`, `INTERMEDIATE`, `MARTS`) and three
+roles:
 
 | Role | Can |
 |---|---|
 | OPS_LOADER | Create and insert into tables in RAW |
-| OPS_TRANSFORMER | Read RAW, create in ANALYTICS |
-| OPS_REPORTER | Read ANALYTICS |
+| OPS_TRANSFORMER | Read RAW, create tables and views in STAGING, INTERMEDIATE and MARTS |
+| OPS_REPORTER | Read MARTS |
 
-Service users authenticate with key pairs, not passwords.
+- dbt writes each layer to a schema of the same name (a `generate_schema_name` override)
+  so the grants can name exact schemas. dbt seeds go to STAGING.
+- The reporter's access uses future grants, because dbt replaces mart tables on every
+  build.
+- Service users are `TYPE = SERVICE` with RSA key pairs, so they cannot sign in with a
+  password. The loader and dbt use different users, each with its own role.
 
 ## Docker Compose
 
 Three services: Kafka (the official `apache/kafka` image in KRaft mode, one node), the
 generator, and Airflow in `standalone` mode with SQLite. Standalone is not for
 production, but it runs the scheduler, API server and DAG processor in one container,
-which is enough for one DAG on a laptop. DuckDB is a file on a volume that only the
-Airflow container writes to.
+which is enough for one DAG on a laptop. The loader and dbt run inside the Airflow
+container as task commands, so there is no separate loader service.
+
+- DuckDB is a file in `./data`, bind-mounted into the Airflow container, so it can be
+  opened from the host between runs. The container runs as the host user (`AIRFLOW_UID`)
+  so the file belongs to that user.
+- Kafka has no volume. Its data lives until `docker compose down`. Because the generator
+  is deterministic and the loader is idempotent, losing Kafka's data only means the
+  history is published and skipped again.
+- Airflow login is turned off (`SIMPLE_AUTH_MANAGER_ALL_ADMINS`). This is for a laptop
+  only.
+
+## Running without Kafka
+
+`python -m ops_platform.backfill` runs the simulation and feeds the events to the same
+loader code through an in-memory consumer. CI and the "without Docker" setup use it. The
+events are still serialized to JSON and validated, so only the broker is skipped. The
+tests use the same in-memory consumer, with commit tracking added.
 
 ## Things left out on purpose
 
