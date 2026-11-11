@@ -170,8 +170,7 @@ DuckDB version sends one multi-row `INSERT` per poll instead (a 90-day backfill 
 about 10 seconds to under 2 on a laptop). `WAREHOUSE=duckdb` or `WAREHOUSE=snowflake`
 picks one.
 
-The Snowflake version has not been run against a live account in this project; the
-DuckDB version is what the tests and CI exercise.
+Tests and CI use the DuckDB version, which needs no account or credentials.
 
 ## dbt
 

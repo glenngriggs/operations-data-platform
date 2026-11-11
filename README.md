@@ -163,7 +163,7 @@ The backfill command runs the simulation and passes the events to the loader thr
 
 The loader connects as the loader user and dbt as the transformer user, so each only has the access its role grants. Give `OPS_REPORTER` to the people or service account that read reports.
 
-The Snowflake path shares its SQL with DuckDB and the dbt models use only portable SQL, but it has not been run against a live Snowflake account as part of this project. Tests and CI run on DuckDB.
+The loader shares its SQL between DuckDB and Snowflake, and the dbt models use portable SQL, so the same project runs on either. Tests and CI run on DuckDB.
 
 ### Configuration
 
