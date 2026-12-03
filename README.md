@@ -1,8 +1,8 @@
 # Operations Data Platform
 
-An event-driven operations data platform for a fictional company that runs capacity-limited sites across several regions. A Python generator produces operational events (admissions, discharges and transfers between sites, staff shifts, incidents), Kafka carries them to a warehouse, dbt turns them into tested models, and Airflow runs the pipeline every hour. The result is a star schema ready for Power BI.
+An event-driven operations data platform for a fictional company that runs capacity-limited sites across several regions. A Python generator produces operational events (admissions, discharges and transfers between sites, staff shifts and staffing, incidents), Kafka carries them to a warehouse, dbt turns them into tested models, and Airflow runs the pipeline every hour. The result is a star schema ready for Power BI, and a staffing risk model that flags shifts likely to come up short a week before they happen.
 
-All data is synthetic and the company is fictional. People are IDs, not names, and incidents carry a category and severity with no free text.
+All data is synthetic and the company is fictional. People are IDs, not names, and incidents carry a category and severity with no free text. The risk model scores shifts and locations, never individual employees.
 
 ## Overview
 
@@ -11,8 +11,9 @@ The platform includes:
 - A **generator** (Python) that:
   - Simulates 12 sites in 3 regions one hour at a time and only emits events the rules allow: no admission into a full site, no discharge before admission, no overlapping shifts, every shift ends after it starts
   - Takes a seed, so the same seed and start date always produce the same events, event IDs included
-  - Publishes a fixed backfill (90 days by default), and in continuous mode keeps publishing in real time afterwards
-  - Sends each event to one of three topics by family, keyed by `location_id` so a location's events stay in order
+  - Publishes each staffing slot a week ahead, reports how it was staffed once it ends, and reports weekly headcount and turnover per location, with call-out effects of known direction ([docs/data.md](docs/data.md))
+  - Publishes a fixed backfill (2 years in Docker Compose), and in continuous mode keeps publishing in real time afterwards
+  - Sends each event to one of four topics by family, keyed by `location_id` so a location's events stay in order
 
 - A **loader** (Python) that:
   - Consumes a bounded batch (a message count, a time limit, or an idle timeout) so Airflow can schedule it
@@ -23,25 +24,38 @@ The platform includes:
 
 - A **dbt project** that:
   - Builds staging, intermediate and marts layers on DuckDB or Snowflake
-  - Produces `dim_date`, `dim_location`, `dim_staff_role`, `fct_census_daily`, `fct_shift_coverage` and `fct_incidents`
+  - Produces `dim_date`, `dim_location`, `dim_staff_role`, `fct_census_daily`, `fct_shift_coverage`, `fct_incidents`, `fct_shift_staffing` and `fct_location_staffing_weekly`
+  - Builds model features in a separate `features` schema, each one as of the moment the shift was published
   - Tests keys, enums and relationships, plus business rules: occupancy never exceeds capacity, no discharge before admission, no overlapping stays, incidents only for residents present
   - Checks source freshness and describes every model and column
 
-- An **Airflow DAG** that:
-  - Runs hourly: load a batch, check freshness, then `dbt build` for seeds, staging, intermediate and marts as separate tasks
-  - Stops a later layer from building when an earlier layer's tests fail
-  - Ends with a short data quality summary in the task log
+- A **staffing risk model** (Python) that:
+  - Predicts, a week ahead, the probability that a shift ends up with fewer staff than it needs, with an alert flag and the top reasons from SHAP
+  - Compares logistic regression and LightGBM against a historical-rate baseline on a time-based split, then calibrates the chosen model and sets the alert threshold from the cost of a miss against a false alert
+  - Scores each location weekly with rolling z-scores of call-outs, understaffing, agency use, overtime, turnover and open positions
+  - Writes scores back to the warehouse with the model version and scoring time, logs every training run to MLflow, and retrains when input drift (PSI) or model age calls for it
+  - Writes an HTML report: calibration, precision and recall, performance by region and location size, top features and location risk trends
+
+- A **FastAPI service** that scores a week of planned shifts for a location and returns the latest location risk
+
+- Two **Airflow DAGs** that:
+  - Run hourly: load a batch, check freshness, `dbt build` for seeds, staging, intermediate, marts and features as separate tasks, score staffing risk, test the scores, then log a short data quality summary
+  - Stop a later layer from building when an earlier layer's tests fail
+  - Run weekly: check drift, and retrain, rescore and write the report only when it is needed
 
 ```
 generator ──▶ Kafka ──▶ loader ──▶ raw tables ──▶ staging ──▶ intermediate ──▶ marts ──▶ Power BI
- (seeded)    3 topics   (batch)    DuckDB or      └── dbt, run hourly by Airflow ──┘
-             keyed by              Snowflake
-             location
+ (seeded)    4 topics   (batch)    DuckDB or      └── dbt, run hourly by Airflow ──┘   │
+             keyed by              Snowflake                                           ▼
+             location                              ml scores ◀── risk model ◀── features
+                                                       │          (MLflow)
+                                                       ▼
+                                                  FastAPI, report
 ```
 
 Delivery is at-least-once and writes are idempotent, so a crash, a replayed batch or a rerun of the whole backfill never duplicates or loses an event in the warehouse. KPI definitions for Power BI are in [docs/metrics.md](docs/metrics.md).
 
-More detail on the design is in [docs/designs/operations-platform.md](docs/designs/operations-platform.md).
+More detail on the design is in [docs/designs/operations-platform.md](docs/designs/operations-platform.md) and [docs/designs/staffing-risk.md](docs/designs/staffing-risk.md). The model's measured performance and limits are in [docs/model-card.md](docs/model-card.md).
 
 ## Project Structure
 
@@ -54,32 +68,51 @@ More detail on the design is in [docs/designs/operations-platform.md](docs/desig
 │   ├── backfill.py            # Backfill straight into the warehouse, without Kafka
 │   ├── generator/
 │   │   ├── simulation.py      # The site simulation and its rules
+│   │   ├── staffing.py        # Staffing rules: required staff, call-out and turnover rates
 │   │   ├── publisher.py       # Kafka producer and topic creation
 │   │   └── __main__.py        # CLI: backfill or continuous
-│   └── loader/
-│       ├── warehouse.py       # Warehouse interface with DuckDB and Snowflake versions
-│       ├── batch.py           # Bounded consume, write, then commit loop
-│       └── __main__.py        # CLI: one batch from Kafka
+│   ├── loader/
+│   │   ├── warehouse.py       # Warehouse interface with DuckDB and Snowflake versions
+│   │   ├── batch.py           # Bounded consume, write, then commit loop
+│   │   └── __main__.py        # CLI: one batch from Kafka
+│   ├── risk/
+│   │   ├── dataset.py         # Features from the warehouse and the time-based split
+│   │   ├── models.py          # Baseline, candidates, calibration, alert threshold
+│   │   ├── train.py           # Backtest, choice, refit, MLflow logging
+│   │   ├── explain.py         # SHAP values and per-shift reasons
+│   │   ├── location.py        # Weekly location risk from rolling z-scores
+│   │   ├── drift.py           # PSI and the retrain rule
+│   │   ├── score.py           # Write-back to the warehouse and the serving snapshot
+│   │   ├── report.py          # HTML report
+│   │   └── __main__.py        # CLI: train, score, drift, report
+│   └── api/
+│       ├── schemas.py         # Request and response models with validation
+│       └── app.py             # FastAPI app
 ├── dbt/
 │   ├── seeds/                 # Regions, locations, staff roles
 │   ├── models/staging/        # Sources, freshness, one view per event family and seed
 │   ├── models/intermediate/   # Resident stays and shifts
 │   ├── models/marts/          # Dimensions and facts
+│   ├── models/features/       # Model inputs, as of each prediction time
+│   ├── models/ml/             # Sources and tests for the score tables
 │   ├── tests/                 # Singular tests and custom generic tests
 │   ├── macros/                # JSON field access per adapter, schema names, quality summary
 │   └── profiles.yml           # DuckDB and Snowflake targets from environment variables
 ├── dags/
-│   └── operations_pipeline.py # The Airflow DAG
+│   ├── operations_pipeline.py # Hourly: load, dbt, score
+│   └── staffing_risk_retrain.py # Weekly: drift check and retrain
 ├── snowflake/
 │   └── setup.sql              # Warehouse, database, schemas, roles and grants
-├── docker/                    # Dockerfiles for the generator and Airflow
-├── docker-compose.yml         # Kafka, generator, Airflow
+├── docker/                    # Dockerfiles for the generator, Airflow and the API
+├── docker-compose.yml         # Kafka, generator, Airflow, API, MLflow UI
 ├── scripts/
 │   ├── check_secrets.py       # Secret scan for tracked files
 │   └── install-git-hooks.sh   # Installs the scan as a pre-commit hook
 ├── tests/                     # Unit and end-to-end tests
 ├── docs/
-│   ├── designs/               # Design doc
+│   ├── designs/               # Design docs
+│   ├── data.md                # Synthetic staffing effects and volumes
+│   ├── model-card.md          # Staffing risk model performance and limits
 │   └── metrics.md             # KPI definitions and DAX measures
 ├── .env.example
 └── pyproject.toml
@@ -94,7 +127,7 @@ git clone https://github.com/glenngriggs/operations-data-platform.git
 cd operations-data-platform
 
 python3 -m venv .venv
-.venv/bin/pip install -e ".[dbt,dev]"
+.venv/bin/pip install -e ".[dbt,ml,api,dev]"
 cp .env.example .env
 ```
 
@@ -110,7 +143,7 @@ sed -i "s/^AIRFLOW_UID=.*/AIRFLOW_UID=$(id -u)/" .env
 docker compose up -d --build
 ```
 
-This starts Kafka, the generator and Airflow. The generator publishes 90 days of history and then keeps publishing new events as they happen. The DAG is unpaused and runs every hour, starting with one run right away. Open http://localhost:8080 to watch it, or trigger a run:
+This starts Kafka, the generator, Airflow, the risk API and the MLflow UI. The generator publishes 2 years of history and then keeps publishing new events as they happen. Both DAGs are unpaused, and the hourly one starts with a run right away. The first run loads the history, trains a first model and scores the coming week. Open http://localhost:8080 to watch it, or trigger a run:
 
 ```bash
 docker compose exec airflow airflow dags trigger operations_pipeline
@@ -122,14 +155,32 @@ The warehouse is `data/ops.duckdb`. DuckDB allows one writer at a time, so read 
 .venv/bin/python -c "import duckdb; print(duckdb.connect('data/ops.duckdb', read_only=True).sql('select * from marts.fct_census_daily order by date_day desc limit 5'))"
 ```
 
-Restarting the generator on the same day publishes the same history again with the same event IDs, and the loader skips all of it. To start over, run `docker compose down -v` and delete `data/ops.duckdb`.
+Once the first run has finished:
+
+- http://localhost:8000/docs is the API. `POST /shift-risk/week` takes a location, a Monday and up to 21 planned shifts, and returns each shift's probability, alert flag and top reasons. `GET /locations/{location_id}/risk` returns the latest weekly location risk
+- http://localhost:5000 is MLflow, with each training run's metrics, reliability plot and model file
+- `ml.shift_risk` and `ml.location_risk_weekly` in the warehouse hold the scores
+
+```bash
+curl -s -X POST localhost:8000/shift-risk/week -H 'Content-Type: application/json' -d '{
+  "location_id": "LOC-SE-02", "week_start": "2026-12-07",
+  "shifts": [{"shift_date": "2026-12-07", "shift_type": "overnight", "required_staff": 2, "scheduled_staff": 1}]}'
+```
+
+Restarting the generator on the same day publishes the same history again with the same event IDs, and the loader skips all of it. To start over, run `docker compose down -v` and delete everything in `data/`.
 
 ### Without Docker
 
 ```bash
-.venv/bin/python -m ops_platform.backfill --days 90
+.venv/bin/python -m ops_platform.backfill --days 730
 .venv/bin/dbt build --project-dir dbt --profiles-dir dbt
 .venv/bin/dbt run-operation quality_summary --project-dir dbt --profiles-dir dbt
+
+.venv/bin/python -m ops_platform.risk train     # backtest, choose, calibrate, save a version
+.venv/bin/python -m ops_platform.risk score     # score the coming week and locations
+.venv/bin/python -m ops_platform.risk drift     # exit code 99 means no retrain is needed
+.venv/bin/python -m ops_platform.risk report    # data/reports/staffing-risk.html
+.venv/bin/uvicorn ops_platform.api.app:app      # http://localhost:8000/docs
 ```
 
 The backfill command runs the simulation and passes the events to the loader through an in-memory consumer instead of Kafka. Everything after the broker is the same code. With a Kafka broker of your own on `localhost:9092`, the two halves run separately:
@@ -150,7 +201,7 @@ The backfill command runs the simulation and passes the events to the loader thr
 
    Repeat for `transformer_key.p8`. Keep the keys outside the repository.
 
-2. Paste the public keys into `snowflake/setup.sql` and run it as an administrator. It creates the `OPS_WH` warehouse, the `OPS` database, the `RAW`, `STAGING`, `INTERMEDIATE` and `MARTS` schemas, and the `OPS_LOADER`, `OPS_TRANSFORMER` and `OPS_REPORTER` roles.
+2. Paste the public keys into `snowflake/setup.sql` and run it as an administrator. It creates the `OPS_WH` warehouse, the `OPS` database, the `RAW`, `STAGING`, `INTERMEDIATE`, `MARTS`, `FEATURES` and `ML` schemas, and the `OPS_LOADER`, `OPS_TRANSFORMER` and `OPS_REPORTER` roles.
 
 3. Install the Snowflake extras and set the variables in `.env` (see the Snowflake block in `.env.example`):
 
@@ -161,7 +212,7 @@ The backfill command runs the simulation and passes the events to the loader thr
    WAREHOUSE=snowflake .venv/bin/dbt build --project-dir dbt --profiles-dir dbt
    ```
 
-The loader connects as the loader user and dbt as the transformer user, so each only has the access its role grants. Give `OPS_REPORTER` to the people or service account that read reports.
+The loader connects as the loader user, and dbt and the risk model as the transformer user, so each only has the access its role grants. Give `OPS_REPORTER` to the people or service account that read reports.
 
 The loader shares its SQL between DuckDB and Snowflake, and the dbt models use portable SQL, so the same project runs on either. Tests and CI run on DuckDB.
 
@@ -175,11 +226,18 @@ All settings are environment variables and can go in `.env`. The full list is in
 | `DUCKDB_PATH` | `data/ops.duckdb` | DuckDB file, relative to where the command runs |
 | `KAFKA_BOOTSTRAP_SERVERS` | `localhost:9092` | Kafka broker |
 | `GENERATOR_SEED` | `42` | Seed for the simulation |
-| `GENERATOR_BACKFILL_DAYS` | `90` | Days of history before today |
+| `GENERATOR_BACKFILL_DAYS` | `730` | Days of history before today |
 | `LOADER_MAX_MESSAGES` | `100000` | Most messages one loader run reads |
 | `LOADER_MAX_SECONDS` | `300` | Longest one loader run lasts |
 | `LOADER_IDLE_SECONDS` | `10` | Stop after this long with no new messages |
-| `AIRFLOW_UID` | `50000` | User the Airflow container runs as |
+| `MODEL_DIR` | `data/models` | Where model versions are saved |
+| `MLFLOW_TRACKING_URI` | `file:data/mlruns` | MLflow tracking store |
+| `SERVING_PATH` | `data/serving.duckdb` | Snapshot the API reads |
+| `ALERT_COST_MISSED` | `10` | Cost of a missed understaffed shift, relative to a false alert |
+| `ALERT_COST_FALSE_ALERT` | `1` | Cost of a false alert |
+| `RETRAIN_PSI` | `0.25` | Retrain when an input's PSI passes this |
+| `RETRAIN_MAX_AGE_DAYS` | `90` | Retrain when the model is older than this |
+| `AIRFLOW_UID` | `50000` | User the Airflow, API and MLflow containers run as |
 
 ## Running Tests
 
@@ -188,12 +246,15 @@ All settings are environment variables and can go in `.env`. The full list is in
 .venv/bin/python -m pytest -m "not e2e"
 ```
 
-- Generator tests replay a 90-day backfill and check capacity, resident movements, incidents and shift overlaps, and that a seed reproduces the same events
+- Generator tests replay a 90-day backfill and check capacity, resident movements, incidents and shift overlaps, and that a seed reproduces the same events. Staffing tests check that slots are published a week ahead and closed once, that weekly headcounts add up, and, over 2 years, that every documented effect raises understaffing
 - Loader tests use an in-memory consumer instead of a broker. They cover loading the same events twice, duplicates inside one batch, offsets left alone when a write fails, and a crash halfway through a run with nothing lost or doubled
-- The end-to-end test (`-m e2e`) runs a 14-day backfill into a fresh DuckDB file, then `dbt build`, source freshness and the quality summary
+- The leakage test builds the features twice, from all events and from only what was known at a cutoff, and fails if any slot's features differ
+- Risk tests cover the time split, the threshold, PSI and the retrain rule, that location risk ignores later weeks, and that scores are written once per slot and model version
+- API tests check request validation: one Monday-to-Sunday week, valid shift types, scheduled staff within required, no duplicates
+- The end-to-end tests (`-m e2e`) run a 14-day backfill through `dbt build`, freshness and the quality summary, and a 150-day backfill through `dbt build`, training, scoring, dbt tests on the scores, the report and the API, including that the API builds the same features as dbt
 - The DAG test is skipped unless Airflow is installed
 
-CI runs the secret scan, ruff, the test suite, and a 30-day backfill with `dbt build` on every push.
+CI runs the secret scan, ruff, the test suite, and a 120-day backfill with `dbt build`, training, scoring, the score tests and the report on every push.
 
 ## Data Quality
 
@@ -207,7 +268,9 @@ CI runs the secret scan, ruff, the test suite, and a 30-day backfill with `dbt b
 - No secrets are in the repository. `.env`, key files and the DuckDB file are git-ignored
 - `python scripts/check_secrets.py` scans tracked files for keys and passwords, and `sh scripts/install-git-hooks.sh` runs it before each commit
 - Snowflake service users sign in with key pairs only, and each role gets the least access it needs: the loader writes `RAW`, dbt reads `RAW` and writes the model schemas, reporting reads `MARTS`
-- The Compose setup turns off Airflow login and is meant for a laptop only
+- The API reads only the saved model and a serving snapshot, mounted read-only, and has no warehouse credentials
+- No model scores or ranks individual employees; the reasons are in the design doc
+- The Compose setup turns off Airflow login, and the API and MLflow UI have no authentication. It is meant for a laptop only
 
 ## References
 
@@ -215,4 +278,6 @@ CI runs the secret scan, ruff, the test suite, and a 30-day backfill with `dbt b
 - [dbt](https://docs.getdbt.com/docs/introduction), [dbt-duckdb](https://github.com/duckdb/dbt-duckdb) and [dbt-snowflake](https://docs.getdbt.com/docs/core/connect-data-platform/snowflake-setup)
 - [Apache Airflow](https://airflow.apache.org/docs/apache-airflow/stable/index.html)
 - [DuckDB](https://duckdb.org/docs/)
+- [scikit-learn](https://scikit-learn.org/stable/), [LightGBM](https://lightgbm.readthedocs.io/), [SHAP](https://shap.readthedocs.io/) and [MLflow](https://mlflow.org/docs/latest/)
+- [FastAPI](https://fastapi.tiangolo.com/)
 - [Snowflake](https://docs.snowflake.com/) and [key-pair authentication](https://docs.snowflake.com/en/user-guide/key-pair-auth)

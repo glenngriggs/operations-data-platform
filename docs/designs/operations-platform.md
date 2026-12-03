@@ -19,8 +19,9 @@ generator ──▶ Kafka (3 topics, keyed by location_id) ──▶ loader ─�
                           Power BI ◀── marts ◀── intermediate ◀── staging (dbt)
 ```
 
-Airflow runs the loader as a bounded batch, then `dbt build` one layer at a time, then a
-short data quality summary.
+Airflow runs the loader as a bounded batch, then `dbt build` one layer at a time, then
+scores staffing risk and logs a short data quality summary. The staffing risk model has
+its own design doc, [staffing-risk.md](staffing-risk.md).
 
 ## Folder structure
 
@@ -32,16 +33,18 @@ short data quality summary.
 │   ├── settings.py          # Environment variable and logging helpers
 │   ├── generator/           # Simulation rules, Kafka publisher, CLI
 │   ├── loader/              # Warehouse interface, DuckDB and Snowflake, batch loop, CLI
+│   ├── risk/                # Staffing risk model: train, score, drift, report
+│   ├── api/                 # FastAPI service for the scores
 │   └── backfill.py          # Backfill straight into the warehouse, without Kafka
 ├── dbt/                     # dbt project: seeds, staging, intermediate, marts, tests,
 │                            # and the quality_summary operation
-├── dags/                    # The Airflow DAG
+├── dags/                    # The hourly pipeline and the weekly retrain DAG
 ├── snowflake/setup.sql      # Warehouse, database, schemas, roles, grants
-├── docker/                  # Dockerfiles for the generator and Airflow
-├── docker-compose.yml       # Kafka (KRaft), generator, Airflow
+├── docker/                  # Dockerfiles for the generator, Airflow and the API
+├── docker-compose.yml       # Kafka (KRaft), generator, Airflow, API, MLflow UI
 ├── scripts/                 # Secret scan and hook installer
 ├── tests/                   # Unit and end-to-end tests
-└── docs/                    # This document and the KPI definitions
+└── docs/                    # Design docs, KPI definitions, data notes, model card
 ```
 
 ## Reference data
@@ -248,17 +251,21 @@ still sums to location and day.
 
 ## Airflow
 
-One DAG, hourly, no catchup:
+The pipeline DAG runs hourly, with no catchup:
 
 ```
-load_batch ─▶ source_freshness ─▶ build_seeds ─▶ build_staging ─▶ build_intermediate ─▶ build_marts ─▶ quality_summary
+load_batch ─▶ source_freshness ─▶ build_seeds ─▶ build_staging ─▶ build_intermediate
+    ─▶ build_marts ─▶ build_features ─▶ score_risk ─▶ test_scores ─▶ quality_summary
 ```
+
+A second DAG, `staffing_risk_retrain`, runs weekly. It checks drift and retrains only
+when needed. Both are described in [staffing-risk.md](staffing-risk.md).
 
 Each task is a `BashOperator` calling the same CLI commands a developer runs by hand.
 This keeps the DAG small and makes every step reproducible outside Airflow. Splitting
 `dbt build` by layer shows in the Airflow UI which layer failed, and a failing staging
-test stops the marts from being rebuilt on bad data. `max_active_runs=1` because DuckDB
-allows one writer at a time.
+test stops the marts from being rebuilt on bad data. `max_active_runs=1` and a one-slot
+`warehouse` pool shared by both DAGs, because DuckDB allows one writer at a time.
 
 - Layers are built with `--indirect-selection buildable`, so a test that reads models
   from two layers (incidents against stays) runs in the later layer, once both exist.
