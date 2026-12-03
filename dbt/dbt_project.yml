@@ -19,6 +19,11 @@ models:
     marts:
       +schema: marts
       +materialized: table
+    # Model inputs live apart from the reporting marts so Power BI users never see them
+    # and they can change with the model without breaking reports.
+    features:
+      +schema: features
+      +materialized: table
 
 seeds:
   operations:

@@ -11,6 +11,7 @@ deduplicated as (
 select
     event_id,
     event_type,
+    schema_version,
     occurred_at,
     location_id,
     {{ json_field('payload', 'shift_id') }} as shift_id,
@@ -18,5 +19,6 @@ select
     {{ json_field('payload', 'role_id') }} as role_id,
     cast({{ json_field('payload', 'scheduled_start') }} as timestamp) as scheduled_start,
     cast({{ json_field('payload', 'scheduled_end') }} as timestamp) as scheduled_end,
+    {{ json_field('payload', 'shift_type') }} as shift_type,
     loaded_at
 from deduplicated

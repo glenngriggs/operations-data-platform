@@ -15,6 +15,8 @@ direction from the dimension to the fact:
 | `dim_date[date_day]` | `fct_incidents[incident_date]` |
 | `dim_location[location_id]` | `fct_census_daily[location_id]`, `fct_shift_coverage[location_id]`, `fct_incidents[location_id]` |
 | `dim_staff_role[role_id]` | `fct_shift_coverage[role_id]` |
+| `dim_date[date_day]` | `fct_shift_staffing[shift_date]`, `fct_location_staffing_weekly[week_start]` |
+| `dim_location[location_id]` | `fct_shift_staffing[location_id]`, `fct_location_staffing_weekly[location_id]` |
 
 Mark `dim_date` as the date table on `date_day`. Because every fact joins to the same
 date and location dimensions, a slicer on region or month filters all three KPIs the same
@@ -90,3 +92,69 @@ SQL equivalent: `count(*) * 1000.0 / sum(census)` over the same locations and da
 Because `dim_staff_role` only relates to `fct_shift_coverage`, a role slicer does not
 filter occupancy or incident rate. That is intended: incidents and census do not belong
 to a role.
+
+## Staffing KPIs
+
+These come from `fct_shift_staffing`, one row per direct care slot (location, date and
+shift type). Each uses **closed slots only**: a slot that has not happened yet has no
+outcome. Filter with `fct_shift_staffing[is_closed] = TRUE` in each measure, as below.
+
+```dax
+Closed Slots = CALCULATE ( COUNTROWS ( fct_shift_staffing ), fct_shift_staffing[is_closed] = TRUE () )
+```
+
+### Understaffed shift rate
+
+**Definition:** closed slots where fewer people worked than the slot required, divided by
+closed slots.
+
+- Required staff is fixed when the slot is published, 7 days ahead, from the census then.
+- Everyone who worked counts: scheduled staff who showed up, own staff on overtime cover,
+  and agency staff.
+
+```dax
+Understaffed Shift Rate =
+DIVIDE (
+    CALCULATE ( COUNTROWS ( fct_shift_staffing ), fct_shift_staffing[is_understaffed] = TRUE () ),
+    [Closed Slots]
+)
+```
+
+SQL equivalent: `avg(case when is_understaffed then 1.0 else 0 end)` over closed slots.
+
+### Call-out rate
+
+**Definition:** call-outs divided by scheduled staff, over closed slots.
+
+- A call-out is a scheduled person who did not work the slot, for any reason, including
+  someone who left before the shift came round.
+- The denominator is scheduled staff, not required staff, so positions that were never
+  scheduled do not count as call-outs.
+
+```dax
+Call-out Rate =
+DIVIDE (
+    CALCULATE ( SUM ( fct_shift_staffing[call_outs] ), fct_shift_staffing[is_closed] = TRUE () ),
+    CALCULATE ( SUM ( fct_shift_staffing[scheduled_staff] ), fct_shift_staffing[is_closed] = TRUE () )
+)
+```
+
+SQL equivalent: `sum(call_outs) / sum(scheduled_staff)` over closed slots.
+
+### Agency share
+
+**Definition:** agency staff divided by everyone who worked, over closed slots.
+
+```dax
+Agency Share =
+DIVIDE ( SUM ( fct_shift_staffing[agency_staff] ), SUM ( fct_shift_staffing[worked_staff] ) )
+```
+
+`worked_staff` is null on upcoming slots, so both sums already cover closed slots only.
+
+SQL equivalent: `sum(agency_staff) / sum(worked_staff)`.
+
+For weekly views by location, `fct_location_staffing_weekly` has the same numerators and
+denominators already summed per week, plus turnover (`separations /
+starting_headcount`) and overtime share (`overtime_hours / worked_hours`). Divide the
+sums there too rather than averaging weekly rates.

@@ -1,0 +1,135 @@
+version: 2
+
+models:
+  - name: fct_shift_staffing
+    description: >
+      One row per direct care slot (location, date, shift type). Published slots are here
+      before they happen; outcome columns fill in when the slot closes. Use closed slots
+      only for understaffed shift rate, call-out rate and agency share.
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [location_id, shift_date, shift_type]
+    columns:
+      - name: location_id
+        description: Location. Joins to dim_location.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_location')
+                field: location_id
+      - name: shift_date
+        description: UTC date the slot starts on. Joins to dim_date.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_day
+      - name: shift_type
+        description: day (07:00), evening (15:00) or overnight (23:00), all 8 hours.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [day, evening, overnight]
+      - name: published_at
+        description: When the slot was put on the schedule, 7 days ahead. The prediction time for the risk model.
+        data_tests: [not_null]
+      - name: required_staff
+        description: Staff the slot needs.
+        data_tests: [not_null]
+      - name: scheduled_staff
+        description: Staff on the schedule when it was published.
+        data_tests:
+          - not_null
+          - not_greater_than:
+              arguments:
+                other_column: required_staff
+      - name: schedule_gap
+        description: Positions that could not be scheduled at all.
+        data_tests: [not_null]
+      - name: closed_at
+        description: When the slot's outcome was reported. Null while upcoming.
+      - name: is_closed
+        description: True once the slot has happened and been reported.
+        data_tests: [not_null]
+      - name: call_outs
+        description: Scheduled staff who did not work.
+      - name: overtime_staff
+        description: Own staff who covered a gap on overtime.
+      - name: agency_staff
+        description: Agency staff who covered a gap.
+      - name: worked_staff
+        description: Everyone who worked the slot.
+      - name: worked_hours
+        description: Hours worked in the slot.
+      - name: overtime_hours
+        description: Overtime hours in the slot.
+      - name: is_understaffed
+        description: True when fewer people worked than required. Null while upcoming. The risk model's target.
+
+  - name: fct_location_staffing_weekly
+    description: >
+      One row per location and week (week_start is the Monday), from the weekly staffing
+      report, with the week's closed slots, incidents and resident days. The input for
+      the location risk score.
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [location_id, week_start]
+    columns:
+      - name: location_id
+        description: Location. Joins to dim_location.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_location')
+                field: location_id
+      - name: week_start
+        description: Monday of the week. Joins to dim_date.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_day
+      - name: headcount
+        description: Direct care staff at the end of the week.
+        data_tests: [not_null]
+      - name: open_positions
+        description: Target headcount minus headcount at the end of the week.
+        data_tests: [not_null]
+      - name: new_hires
+        description: Staff hired in the week.
+        data_tests: [not_null]
+      - name: separations
+        description: Staff who left in the week.
+        data_tests: [not_null]
+      - name: starting_headcount
+        description: Headcount at the start of the week. Denominator for turnover.
+        data_tests: [not_null]
+      - name: closed_slots
+        description: Slots in the week that have closed.
+      - name: understaffed_slots
+        description: Closed slots that were understaffed.
+      - name: scheduled_staff
+        description: Scheduled staff across closed slots. Denominator for call-out rate.
+      - name: call_outs
+        description: Call-outs across closed slots.
+      - name: worked_staff
+        description: Staff who worked across closed slots. Denominator for agency share.
+      - name: agency_staff
+        description: Agency staff across closed slots.
+      - name: worked_hours
+        description: Hours worked across closed slots.
+      - name: overtime_hours
+        description: Overtime hours across closed slots.
+      - name: overtime_share
+        description: overtime_hours / worked_hours for the week. Null with no hours.
+      - name: incidents
+        description: Incidents reported at the location in the week.
+      - name: resident_days
+        description: Resident days at the location in the week (midnight census).

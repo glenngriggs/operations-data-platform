@@ -38,5 +38,9 @@ select
         {%- endfor %}
     end as day_name,
     day_of_week in (6, 7) as is_weekend,
+    holidays.holiday_date is not null as is_holiday,
+    holidays.holiday_name,
     cast({{ dbt.dateadd('day', '1 - day_of_week', 'date_day') }} as date) as week_start
 from numbered
+left join {{ ref('stg_holidays') }} as holidays
+    on numbered.date_day = holidays.holiday_date

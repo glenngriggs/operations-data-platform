@@ -28,6 +28,11 @@ models:
         description: Full weekday name in English.
       - name: is_weekend
         description: True on Saturday and Sunday.
+      - name: is_holiday
+        description: True on a holiday from the holidays seed.
+        data_tests: [not_null]
+      - name: holiday_name
+        description: Name of the holiday, or null.
       - name: week_start
         description: The Monday that starts the ISO week.
 

@@ -51,6 +51,9 @@ models:
       - name: event_id
         description: Event UUID.
         data_tests: [unique, not_null]
+      - name: schema_version
+        description: Schema version of the event. Version 2 of shift_started added shift_type.
+        data_tests: [not_null]
       - name: event_type
         description: shift_started or shift_ended.
         data_tests:
@@ -87,6 +90,12 @@ models:
         description: Planned start, UTC. Set on shift_started only.
       - name: scheduled_end
         description: Planned end, UTC. Set on shift_started only.
+      - name: shift_type
+        description: day, evening or overnight. Set on shift_started from schema version 2.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [day, evening, overnight]
       - name: loaded_at
         description: When the loader wrote the event, UTC.
         data_tests: [not_null]
@@ -175,3 +184,76 @@ models:
         description: Display name of the role.
       - name: is_direct_care
         description: True for roles that provide hands-on support to residents.
+
+  - name: stg_staffing_events
+    description: >
+      Staffing slots as published and as closed, and weekly staffing reports, one row per
+      event. Slot columns are null on weekly reports and the other way round.
+    columns:
+      - name: event_id
+        description: Event UUID.
+        data_tests: [unique, not_null]
+      - name: event_type
+        description: shift_scheduled, shift_staffing_closed or location_staffing_reported.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [shift_scheduled, shift_staffing_closed, location_staffing_reported]
+      - name: occurred_at
+        description: When the slot was published or closed, or when the week was reported, UTC.
+        data_tests: [not_null]
+      - name: location_id
+        description: Location the event belongs to.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_locations')
+                field: location_id
+      - name: shift_date
+        description: UTC date the slot starts on. Slot events only.
+      - name: shift_type
+        description: day, evening or overnight. Slot events only.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [day, evening, overnight]
+      - name: required_staff
+        description: Staff the slot needs, from the census when it was published.
+      - name: scheduled_staff
+        description: Staff put on the schedule when the slot was published.
+      - name: call_outs
+        description: Scheduled staff who did not work the slot. Closed slots only.
+      - name: overtime_staff
+        description: Own staff who covered a gap on overtime. Closed slots only.
+      - name: agency_staff
+        description: Agency staff who covered a gap. Closed slots only.
+      - name: worked_staff
+        description: Everyone who worked the slot. Closed slots only.
+      - name: worked_hours
+        description: Hours worked in the slot by everyone who worked it. Closed slots only.
+      - name: overtime_hours
+        description: Hours past schedule plus hours of overtime cover. Closed slots only.
+      - name: week_start
+        description: Monday the weekly report covers. Weekly reports only.
+      - name: headcount
+        description: Direct care staff on the roster after the week. Weekly reports only.
+      - name: open_positions
+        description: Target headcount minus headcount. Weekly reports only.
+      - name: new_hires
+        description: Staff hired during the week. Weekly reports only.
+      - name: separations
+        description: Staff who left during the week. Weekly reports only.
+      - name: loaded_at
+        description: When the loader wrote the event, UTC.
+        data_tests: [not_null]
+
+  - name: stg_holidays
+    description: Holidays from the seed file.
+    columns:
+      - name: holiday_date
+        description: The date of the holiday.
+        data_tests: [unique, not_null]
+      - name: holiday_name
+        description: Name of the holiday.

@@ -41,6 +41,9 @@ sources:
       - name: incident_events
         description: Messages from the ops.incidents topic.
         columns: *raw_columns
+      - name: staffing_events
+        description: Messages from the ops.staffing topic (slots published and closed, weekly staffing).
+        columns: *raw_columns
       - name: rejected_events
         description: Messages that failed validation, kept with the error for review.
         config:

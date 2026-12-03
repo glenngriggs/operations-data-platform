@@ -1,0 +1,101 @@
+version: 2
+
+models:
+  - name: feat_location_history
+    description: >
+      Rolling staffing history per location and shift type as known at midnight on
+      as_of_date. Windows only include outcomes reported before that moment. Used for
+      training and by the API to score new schedules.
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [location_id, shift_type, as_of_date]
+    columns:
+      - name: location_id
+        description: Location.
+        data_tests: [not_null]
+      - name: shift_type
+        description: day, evening or overnight.
+        data_tests: [not_null]
+      - name: as_of_date
+        description: History is as of 00:00 UTC on this date.
+        data_tests: [not_null]
+      - name: call_out_rate_28d
+        description: Call-outs / scheduled staff at the location, slots reported in the last 28 days.
+      - name: understaffed_rate_28d
+        description: Share of the location's slots reported in the last 28 days that were understaffed.
+      - name: agency_share_28d
+        description: Agency staff / worked staff at the location, last 28 days.
+      - name: overtime_share_14d
+        description: Overtime hours / worked hours at the location, last 14 days.
+      - name: type_understaffed_rate_56d
+        description: Understaffed share for this location and shift type, last 56 days.
+      - name: open_positions
+        description: Open positions in the latest weekly report.
+      - name: open_position_rate
+        description: Open positions / target headcount in the latest weekly report.
+      - name: turnover_rate_28d
+        description: Separations in weekly reports from the last 28 days / latest headcount.
+
+  - name: feat_shift_risk
+    description: >
+      One row per slot with model features as of the prediction time (when the slot was
+      published) and the label once the slot has closed. Not for reporting.
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [location_id, shift_date, shift_type]
+    columns:
+      - name: location_id
+        description: Location.
+        data_tests: [not_null]
+      - name: shift_date
+        description: UTC date the slot starts on.
+        data_tests: [not_null]
+      - name: shift_type
+        description: day, evening or overnight. A feature.
+        data_tests: [not_null]
+      - name: prediction_time
+        description: When the slot was published. No feature uses anything later.
+        data_tests: [not_null]
+      - name: region_id
+        description: Region. Used to check performance by region, not as a feature.
+      - name: capacity
+        description: Location capacity. Used to check performance by location size, not as a feature.
+      - name: day_of_week
+        description: ISO weekday of the shift date, 1 for Monday.
+      - name: is_weekend
+        description: Shift date is a Saturday or Sunday.
+      - name: is_holiday
+        description: Shift date is a holiday.
+      - name: month
+        description: Month of the shift date.
+      - name: is_winter
+        description: Shift date is in December, January or February.
+      - name: required_staff
+        description: Staff the slot needs, as published.
+      - name: scheduled_staff
+        description: Staff scheduled when published.
+      - name: schedule_gap
+        description: required_staff minus scheduled_staff.
+      - name: call_out_rate_28d
+        description: From feat_location_history as of the prediction date.
+      - name: understaffed_rate_28d
+        description: From feat_location_history as of the prediction date.
+      - name: agency_share_28d
+        description: From feat_location_history as of the prediction date.
+      - name: overtime_share_14d
+        description: From feat_location_history as of the prediction date.
+      - name: type_understaffed_rate_56d
+        description: From feat_location_history as of the prediction date.
+      - name: open_positions
+        description: From feat_location_history as of the prediction date.
+      - name: open_position_rate
+        description: From feat_location_history as of the prediction date.
+      - name: turnover_rate_28d
+        description: From feat_location_history as of the prediction date.
+      - name: is_closed
+        description: True once the slot has happened. Only closed slots are used for training.
+        data_tests: [not_null]
+      - name: is_understaffed
+        description: The label. Null until the slot closes.
