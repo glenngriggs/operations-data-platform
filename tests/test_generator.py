@@ -5,23 +5,28 @@ import pytest
 
 from ops_platform.events import (
     IncidentReported,
+    LocationStaffingReported,
     ResidentAdmitted,
     ResidentDischarged,
     ResidentTransferred,
     ShiftEnded,
+    ShiftScheduled,
+    ShiftStaffingClosed,
     ShiftStarted,
 )
 from ops_platform.generator.simulation import Simulation
-from ops_platform.reference import load_locations
+from ops_platform.generator.staffing import winter_intensity
+from ops_platform.reference import load_holidays, load_locations
 
 START = datetime(2026, 1, 1, tzinfo=UTC)
 LOCATIONS = load_locations()
 CAPACITY = {loc.location_id: loc.capacity for loc in LOCATIONS}
+HOLIDAYS = load_holidays()
 
 
-def backfill(seed: int = 7, days: int = 90):
-    sim = Simulation(LOCATIONS, seed=seed, start=START)
-    return sim.advance(START + timedelta(days=days))
+def backfill(seed: int = 7, days: int = 90, start: datetime = START):
+    sim = Simulation(LOCATIONS, seed=seed, start=start, holidays=HOLIDAYS)
+    return sim.advance(start + timedelta(days=days))
 
 
 @pytest.fixture(scope="module")
@@ -42,6 +47,9 @@ def test_every_event_type_is_produced(events):
         "shift_started",
         "shift_ended",
         "incident_reported",
+        "shift_scheduled",
+        "shift_staffing_closed",
+        "location_staffing_reported",
     }
 
 
@@ -69,6 +77,16 @@ def test_resident_rules_hold_when_replayed(events):
                 assert where.get(e.resident_id) == e.location_id
         for location_id, count in census.items():
             assert 0 <= count <= CAPACITY[location_id]
+
+
+def test_nothing_happens_to_a_resident_before_they_arrive():
+    for seed in range(200):
+        arrived = {}
+        for e in backfill(seed=seed, days=1):
+            if isinstance(e, ResidentAdmitted):
+                arrived[e.resident_id] = e.occurred_at
+            elif isinstance(e, ResidentDischarged | ResidentTransferred | IncidentReported):
+                assert e.occurred_at > arrived[e.resident_id]
 
 
 def test_shifts_end_after_they_start_and_never_overlap(events):
@@ -102,7 +120,7 @@ def test_different_seed_gives_different_events(events):
 def test_advancing_in_steps_matches_one_backfill():
     one_go = backfill(days=10)
 
-    sim = Simulation(LOCATIONS, seed=7, start=START)
+    sim = Simulation(LOCATIONS, seed=7, start=START, holidays=HOLIDAYS)
     stepped = []
     t = START
     while t < START + timedelta(days=10):
@@ -117,3 +135,82 @@ def test_start_must_be_midnight_with_a_time_zone():
         Simulation(LOCATIONS, seed=1, start=START + timedelta(hours=3))
     with pytest.raises(ValueError, match="timezone"):
         Simulation(LOCATIONS, seed=1, start=START.replace(tzinfo=None))
+
+
+def test_slots_are_published_a_week_ahead_and_closed_once(events):
+    scheduled = {}
+    closed = {}
+    for e in events:
+        if isinstance(e, ShiftScheduled):
+            key = (e.location_id, e.shift_date, e.shift_type)
+            assert key not in scheduled
+            assert e.occurred_at.date() <= e.shift_date - timedelta(days=7) or (
+                e.occurred_at == START
+            )
+            scheduled[key] = e
+        elif isinstance(e, ShiftStaffingClosed):
+            key = (e.location_id, e.shift_date, e.shift_type)
+            assert key in scheduled, "a slot closed without being published"
+            assert key not in closed
+            assert e.occurred_at > scheduled[key].occurred_at
+            assert (e.required_staff, e.scheduled_staff) == (
+                scheduled[key].required_staff,
+                scheduled[key].scheduled_staff,
+            )
+            assert e.scheduled_staff <= e.required_staff
+            closed[key] = e
+    assert closed
+
+
+def test_weekly_reports_balance_headcount(events):
+    reports = defaultdict(list)
+    for e in events:
+        if isinstance(e, LocationStaffingReported):
+            reports[e.location_id].append(e)
+    for location_id, rows in reports.items():
+        assert all(r.headcount + r.open_positions == 2 * CAPACITY[location_id] for r in rows)
+        assert [r.week_start.weekday() for r in rows] == [0] * len(rows)
+
+
+def test_direct_care_shifts_carry_a_shift_type(events):
+    for e in events:
+        if isinstance(e, ShiftStarted):
+            assert e.schema_version == 2 and e.shift_type is not None
+
+
+@pytest.fixture(scope="module")
+def two_years():
+    closed = [
+        e
+        for e in backfill(seed=3, days=730, start=datetime(2024, 12, 2, tzinfo=UTC))
+        if isinstance(e, ShiftStaffingClosed)
+    ]
+    assert len(closed) > 20_000
+    return closed
+
+
+def understaffed_rate(rows) -> float:
+    return sum(r.worked_staff < r.required_staff for r in rows) / len(rows)
+
+
+@pytest.mark.parametrize(
+    ("riskier", "safer"),
+    [
+        (lambda r: r.shift_type == "overnight", lambda r: r.shift_type == "day"),
+        (lambda r: r.shift_date.weekday() >= 5, lambda r: r.shift_date.weekday() < 5),
+        (lambda r: r.shift_date in HOLIDAYS, lambda r: r.shift_date not in HOLIDAYS),
+        (
+            lambda r: winter_intensity(r.shift_date) > 0.7,
+            lambda r: winter_intensity(r.shift_date) == 0,
+        ),
+        (
+            lambda r: r.scheduled_staff < r.required_staff,
+            lambda r: r.scheduled_staff == r.required_staff,
+        ),
+    ],
+    ids=["overnight", "weekend", "holiday", "winter", "schedule_gap"],
+)
+def test_known_effects_raise_understaffing(two_years, riskier, safer):
+    assert understaffed_rate([r for r in two_years if riskier(r)]) > understaffed_rate(
+        [r for r in two_years if safer(r)]
+    )

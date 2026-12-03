@@ -56,3 +56,16 @@ seeds:
       - name: is_direct_care
         description: True for roles that provide hands-on support to residents.
         data_tests: [not_null]
+
+  - name: holidays
+    description: Public holidays observed by every location. The generator reads this file too.
+    config:
+      column_types:
+        holiday_date: date
+    columns:
+      - name: holiday_date
+        description: The date of the holiday.
+        data_tests: [unique, not_null]
+      - name: holiday_name
+        description: Name of the holiday.
+        data_tests: [not_null]

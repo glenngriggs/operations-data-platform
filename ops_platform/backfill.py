@@ -17,7 +17,7 @@ from ops_platform.events import Event, topic_for
 from ops_platform.generator.simulation import Simulation
 from ops_platform.loader.batch import Limits, run_batch
 from ops_platform.loader.warehouse import open_warehouse
-from ops_platform.reference import load_locations
+from ops_platform.reference import load_holidays, load_locations
 from ops_platform.settings import configure_logging, env_int
 
 log = logging.getLogger("ops_platform.backfill")
@@ -102,7 +102,8 @@ def main() -> None:
         start = today - timedelta(days=args.days)
     end = start + timedelta(days=args.days)
 
-    events = Simulation(load_locations(), seed=args.seed, start=start).advance(end)
+    sim = Simulation(load_locations(), seed=args.seed, start=start, holidays=load_holidays())
+    events = sim.advance(end)
     warehouse = open_warehouse()
     try:
         warehouse.ensure_tables()

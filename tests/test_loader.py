@@ -5,7 +5,7 @@ import pytest
 from ops_platform.backfill import InMemoryMessage, to_messages
 from ops_platform.generator.simulation import Simulation
 from ops_platform.loader.batch import Limits, run_batch
-from ops_platform.loader.warehouse import DuckDBWarehouse
+from ops_platform.loader.warehouse import EVENT_TABLES, DuckDBWarehouse
 from ops_platform.reference import load_locations
 from tests.fakes import FakeConsumer
 
@@ -31,7 +31,7 @@ def raw_count(wh: DuckDBWarehouse, table: str) -> int:
 
 
 def total_events(wh: DuckDBWarehouse) -> int:
-    return sum(raw_count(wh, t) for t in ("resident_events", "shift_events", "incident_events"))
+    return sum(raw_count(wh, t) for t in EVENT_TABLES)
 
 
 class FailingWarehouse:

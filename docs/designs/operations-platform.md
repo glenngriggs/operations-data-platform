@@ -78,9 +78,12 @@ Type-specific fields:
 | resident_admitted | ops.residents | resident_id |
 | resident_discharged | ops.residents | resident_id, discharge_reason |
 | resident_transferred | ops.residents | resident_id, to_location_id |
-| shift_started | ops.shifts | shift_id, staff_id, role_id, scheduled_start, scheduled_end |
+| shift_started | ops.shifts | shift_id, staff_id, role_id, scheduled_start, scheduled_end, shift_type (v2) |
 | shift_ended | ops.shifts | shift_id, staff_id, role_id |
 | incident_reported | ops.incidents | incident_id, resident_id, category, severity |
+| shift_scheduled | ops.staffing | shift_date, shift_type, required_staff, scheduled_staff |
+| shift_staffing_closed | ops.staffing | shift_date, shift_type, required_staff, scheduled_staff, call_outs, overtime_staff, agency_staff, worked_staff, worked_hours, overtime_hours |
+| location_staffing_reported | ops.staffing | week_start, headcount, open_positions, new_hires, separations |
 
 - `discharge_reason`: family_home, other_provider, independent_living, other
 - `category`: fall, medication_error, behavioral, injury, elopement, property_damage, other
@@ -91,6 +94,12 @@ ordered with the rest of that location's events. The destination is `to_location
 
 Scheduled times sit on `shift_started` only. The actual start is that event's
 `occurred_at`, and the actual end is `shift_ended.occurred_at`.
+
+`shift_started` is at schema version 2, which added `shift_type` (day, evening,
+overnight). Version 1 messages are still valid and load with no shift type. The three
+staffing events describe direct care slots as a whole rather than individual people;
+[docs/data.md](../data.md) explains them and the staffing risk work in
+[staffing-risk.md](staffing-risk.md) is what they were added for.
 
 ## Generator rules
 
@@ -120,9 +129,9 @@ loader then skips as duplicates.
 
 ## Kafka
 
-- Three topics, one per event family: `ops.residents`, `ops.shifts`, `ops.incidents`.
-  Families have different volumes and consumers may want only one of them. One topic
-  per event type would be six topics for little gain.
+- Four topics, one per event family: `ops.residents`, `ops.shifts`, `ops.incidents` and
+  `ops.staffing`. Families have different volumes and consumers may want only one of
+  them. One topic per event type would be nine topics for little gain.
 - Messages are keyed by `location_id`, so all events for a location land in one
   partition and stay in order.
 - Cross-location order (a transfer keyed by the origin, a later discharge keyed by the
@@ -157,6 +166,7 @@ loader then skips as duplicates.
 | raw.resident_events | ops.residents messages |
 | raw.shift_events | ops.shifts messages |
 | raw.incident_events | ops.incidents messages |
+| raw.staffing_events | ops.staffing messages |
 | raw.rejected_events | Messages that failed validation |
 
 ### Warehouse interface

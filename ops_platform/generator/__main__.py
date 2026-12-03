@@ -11,7 +11,7 @@ from datetime import UTC, date, datetime, timedelta
 
 from ops_platform.generator.publisher import create_producer, ensure_topics, publish
 from ops_platform.generator.simulation import Simulation
-from ops_platform.reference import load_locations
+from ops_platform.reference import load_holidays, load_locations
 from ops_platform.settings import configure_logging, env_int, env_str
 
 log = logging.getLogger("ops_platform.generator")
@@ -61,7 +61,7 @@ def main() -> None:
 
     ensure_topics(args.bootstrap_servers, args.partitions)
     producer = create_producer(args.bootstrap_servers)
-    sim = Simulation(load_locations(), seed=args.seed, start=start)
+    sim = Simulation(load_locations(), seed=args.seed, start=start, holidays=load_holidays())
 
     sent = publish(producer, sim.advance(history_end))
     log.info("Published %d events from %s to %s", sent, start.date(), history_end.isoformat())

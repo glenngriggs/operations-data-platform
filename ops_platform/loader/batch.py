@@ -20,6 +20,7 @@ TABLE_BY_TOPIC = {
     "ops.residents": "resident_events",
     "ops.shifts": "shift_events",
     "ops.incidents": "incident_events",
+    "ops.staffing": "staffing_events",
 }
 
 

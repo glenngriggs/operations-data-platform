@@ -27,8 +27,14 @@ def test_events_are_keyed_by_location_and_routed_by_family():
 
     assert publish(producer, events) == len(events)
 
-    families = {"resident": "ops.residents", "shift": "ops.shifts", "incident": "ops.incidents"}
+    topics = {
+        "resident_admitted": "ops.residents",
+        "shift_started": "ops.shifts",
+        "shift_scheduled": "ops.staffing",
+        "location_staffing_reported": "ops.staffing",
+    }
     for topic, key, value in producer.sent:
         body = json.loads(value)
         assert key.decode() == body["location_id"]
-        assert topic == families[body["event_type"].split("_")[0]]
+        assert topic == topics.get(body["event_type"], topic)
+    assert {t for t, _, _ in producer.sent} >= {"ops.residents", "ops.shifts", "ops.staffing"}

@@ -17,7 +17,7 @@ from ops_platform.settings import env_str, require_env
 
 log = logging.getLogger(__name__)
 
-EVENT_TABLES = ("resident_events", "shift_events", "incident_events")
+EVENT_TABLES = ("resident_events", "shift_events", "incident_events", "staffing_events")
 
 EVENT_COLUMNS = """
     event_id varchar not null,
