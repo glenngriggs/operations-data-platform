@@ -1,0 +1,98 @@
+version: 2
+
+# Written by `python -m ops_platform.risk score`, not by dbt. dbt creates the empty
+# tables (macros/create_ml_tables.sql) and tests what the model writes.
+sources:
+  - name: ml
+    schema: ml
+    tables:
+      - name: shift_risk
+        description: >
+          Understaffing risk for upcoming slots, appended once per slot and model
+          version. A slot is scored by each model version that was live while it was
+          upcoming.
+        data_tests:
+          - unique_combination_of_columns:
+              arguments:
+                combination_of_columns: [location_id, shift_date, shift_type, model_version]
+        columns:
+          - name: location_id
+            description: Location.
+            data_tests:
+              - not_null
+              - relationships:
+                  arguments:
+                    to: ref('dim_location')
+                    field: location_id
+          - name: shift_date
+            description: UTC date the slot starts on.
+            data_tests: [not_null]
+          - name: shift_type
+            description: day, evening or overnight.
+            data_tests:
+              - not_null
+              - accepted_values:
+                  arguments:
+                    values: [day, evening, overnight]
+          - name: prediction_time
+            description: When the slot was published; the features are as of this time.
+            data_tests: [not_null]
+          - name: probability
+            description: Calibrated probability that fewer staff work the slot than it requires.
+            data_tests:
+              - not_null
+              - value_between:
+                  arguments:
+                    min_value: 0
+                    max_value: 1
+          - name: is_alert
+            description: probability at or above the model's alert threshold.
+            data_tests: [not_null]
+          - name: top_reasons
+            description: Up to three inputs that raised the score most, by SHAP value, separated by "; ".
+          - name: model_version
+            description: Version of the model that scored the slot (its training time, UTC).
+            data_tests: [not_null]
+          - name: scored_at
+            description: When the slot was scored, UTC.
+            data_tests: [not_null]
+
+      - name: location_risk_weekly
+        description: >
+          Weekly location risk from rolling z-scores, rewritten on every scoring run.
+          Each signal is the location's last 4 weeks against the network's 12 weeks before.
+        data_tests:
+          - unique_combination_of_columns:
+              arguments:
+                combination_of_columns: [location_id, week_start]
+        columns:
+          - name: location_id
+            description: Location.
+            data_tests:
+              - not_null
+              - relationships:
+                  arguments:
+                    to: ref('dim_location')
+                    field: location_id
+          - name: week_start
+            description: Monday of the week scored.
+            data_tests: [not_null]
+          - name: risk_score
+            description: Mean of the positive signal z-scores.
+            data_tests:
+              - not_null
+              - value_between:
+                  arguments:
+                    min_value: 0
+                    max_value: 1000
+          - name: is_elevated
+            description: risk_score at or above 1.
+            data_tests: [not_null]
+          - name: top_signals
+            description: Up to two signals with a z-score of 1 or more, worst first.
+          - name: model_version
+            description: Version of the scoring method.
+            data_tests: [not_null]
+          - name: scored_at
+            description: When the table was written, UTC.
+            data_tests: [not_null]

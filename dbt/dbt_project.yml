@@ -25,6 +25,9 @@ models:
       +schema: features
       +materialized: table
 
+on-run-start:
+  - "{{ create_ml_tables() }}"
+
 seeds:
   operations:
     +schema: staging

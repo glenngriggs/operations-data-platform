@@ -1,8 +1,9 @@
-"""Where the loader writes: DuckDB on a laptop, Snowflake in the cloud.
+"""The warehouse connection: DuckDB on a laptop, Snowflake in the cloud.
 
-Both implementations run the same SQL. Snowflake's TIMESTAMP is TIMESTAMP_NTZ, which
-matches DuckDB's TIMESTAMP, and the Snowflake connection uses qmark binding so the
-placeholders match too. Only connecting and the row count of an insert differ.
+The loader writes raw events through it, and the staffing risk model reads features and
+writes scores through it. Both implementations run the same SQL. Snowflake's TIMESTAMP
+is TIMESTAMP_NTZ, which matches DuckDB's TIMESTAMP, and the Snowflake connection uses
+qmark binding so the placeholders match too.
 """
 
 import logging
@@ -11,11 +12,18 @@ from collections.abc import Sequence
 from dataclasses import astuple, dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
 from ops_platform.settings import env_str, require_env
 
+if TYPE_CHECKING:
+    import pandas as pd
+
 log = logging.getLogger(__name__)
+
+# The loader writes raw events; the model reads features and writes the ml schema, with
+# the transformer's access on Snowflake.
+Role = Literal["loader", "transformer"]
 
 EVENT_TABLES = ("resident_events", "shift_events", "incident_events", "staffing_events")
 
@@ -95,6 +103,12 @@ class Warehouse(Protocol):
 
     def insert_rejected(self, rows: Sequence[RejectedMessage], loaded_at: datetime) -> None: ...
 
+    def read_frame(self, sql: str) -> "pd.DataFrame": ...
+
+    def write_frame(self, table: str, frame: "pd.DataFrame", replace: bool) -> None:
+        """Append rows to ml.<table> by column name, or replace all of its rows."""
+        ...
+
     def close(self) -> None: ...
 
 
@@ -144,18 +158,40 @@ class DuckDBWarehouse:
         if rows:
             self._con.executemany(INSERT_REJECTED, _rejected_params(rows, loaded_at))
 
+    def read_frame(self, sql: str) -> "pd.DataFrame":
+        return self._con.execute(sql).df()
+
+    def write_frame(self, table: str, frame: "pd.DataFrame", replace: bool) -> None:
+        # dbt creates the ml tables; this covers a run before dbt has.
+        self._con.execute("create schema if not exists ml")
+        self._con.register("incoming_frame", frame)
+        try:
+            self._con.execute(
+                f"create table if not exists ml.{table} as from incoming_frame limit 0"
+            )
+            self._con.execute("begin")
+            if replace:
+                self._con.execute(f"delete from ml.{table}")
+            self._con.execute(f"insert into ml.{table} by name from incoming_frame")
+            self._con.execute("commit")
+        except Exception:
+            self._con.execute("rollback")
+            raise
+        finally:
+            self._con.unregister("incoming_frame")
+
     def close(self) -> None:
         self._con.close()
 
 
 class SnowflakeWarehouse:
-    """Connects as the loader's service user with key-pair authentication.
+    """Connects as a service user with key-pair authentication.
 
-    RAW is created by snowflake/setup.sql, so the loader role only needs to create and
-    insert into tables there.
+    The loader's user writes RAW, which snowflake/setup.sql creates. The transformer's
+    user (also dbt's) reads the models and writes the ML schema.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, role: Role = "loader") -> None:
         try:
             import snowflake.connector
         except ImportError:
@@ -163,11 +199,12 @@ class SnowflakeWarehouse:
                 "WAREHOUSE=snowflake needs the snowflake extra: pip install -e '.[snowflake]'"
             ) from None
 
+        prefix = f"SNOWFLAKE_{role.upper()}"
         params = {
             "account": require_env("SNOWFLAKE_ACCOUNT"),
-            "user": require_env("SNOWFLAKE_LOADER_USER"),
-            "private_key_file": require_env("SNOWFLAKE_LOADER_PRIVATE_KEY_PATH"),
-            "role": env_str("SNOWFLAKE_LOADER_ROLE", "OPS_LOADER"),
+            "user": require_env(f"{prefix}_USER"),
+            "private_key_file": require_env(f"{prefix}_PRIVATE_KEY_PATH"),
+            "role": env_str(f"{prefix}_ROLE", f"OPS_{role.upper()}"),
             "warehouse": env_str("SNOWFLAKE_WAREHOUSE", "OPS_WH"),
             "database": env_str("SNOWFLAKE_DATABASE", "OPS"),
             "schema": "RAW",
@@ -203,17 +240,36 @@ class SnowflakeWarehouse:
         if rows:
             self._con.cursor().executemany(INSERT_REJECTED, _rejected_params(rows, loaded_at))
 
+    def read_frame(self, sql: str) -> "pd.DataFrame":
+        frame = self._con.cursor().execute(sql).fetch_pandas_all()
+        frame.columns = [c.lower() for c in frame.columns]
+        return frame
+
+    def write_frame(self, table: str, frame: "pd.DataFrame", replace: bool) -> None:
+        from snowflake.connector.pandas_tools import write_pandas
+
+        if replace:
+            self._con.cursor().execute(f"delete from ml.{table}")
+        write_pandas(
+            self._con,
+            frame.rename(columns=str.upper),
+            table_name=table.upper(),
+            schema="ML",
+            quote_identifiers=False,
+            use_logical_type=True,
+        )
+
     def close(self) -> None:
         self._con.close()
 
 
-def open_warehouse() -> Warehouse:
+def open_warehouse(role: Role = "loader") -> Warehouse:
     kind = env_str("WAREHOUSE", "duckdb").lower()
     if kind == "duckdb":
         path = env_str("DUCKDB_PATH", "data/ops.duckdb")
-        log.info("Writing to DuckDB at %s", path)
+        log.info("Using DuckDB at %s", path)
         return DuckDBWarehouse(path)
     if kind == "snowflake":
-        log.info("Writing to Snowflake")
-        return SnowflakeWarehouse()
+        log.info("Using Snowflake as the %s", role)
+        return SnowflakeWarehouse(role)
     raise SystemExit(f"WAREHOUSE must be duckdb or snowflake, got {kind!r}")

@@ -30,3 +30,13 @@ def require_env(name: str) -> str:
     if not value:
         raise SystemExit(f"{name} must be set")
     return value
+
+
+def env_float(name: str, default: float) -> float:
+    value = os.environ.get(name)
+    if not value:
+        return default
+    try:
+        return float(value)
+    except ValueError:
+        raise SystemExit(f"{name} must be a number, got {value!r}") from None
