@@ -55,6 +55,9 @@ def main() -> int:
             score.score_locations(warehouse, now)
             score.export_serving(warehouse, settings.serving_path)
         elif args.command == "drift":
+            if not score.table_exists(warehouse, "features", "feat_shift_risk"):
+                log.info("No features built yet; nothing to check")
+                return NO_RETRAIN
             recent = warehouse.read_frame(
                 "select * from features.feat_shift_risk"
                 f" where prediction_time >= '{now - DRIFT_WINDOW:%Y-%m-%d %H:%M:%S}'"

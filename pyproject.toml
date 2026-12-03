@@ -18,6 +18,7 @@ dbt = ["dbt-core>=1.10,<2", "dbt-duckdb>=1.9,<2"]
 snowflake = ["snowflake-connector-python[pandas]>=3.12", "dbt-snowflake>=1.9,<2"]
 ml = [
     "pandas>=2.2",
+    "pyarrow>=17",
     "scikit-learn>=1.5",
     "lightgbm>=4.3",
     "shap>=0.46",

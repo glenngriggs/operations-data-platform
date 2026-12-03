@@ -22,6 +22,8 @@ create schema if not exists ops.raw;
 create schema if not exists ops.staging;
 create schema if not exists ops.intermediate;
 create schema if not exists ops.marts;
+create schema if not exists ops.features;
+create schema if not exists ops.ml;
 
 
 use role securityadmin;
@@ -55,14 +57,23 @@ grant select on future tables in schema ops.raw to role ops_transformer;
 grant usage, create table, create view on schema ops.staging to role ops_transformer;
 grant usage, create table, create view on schema ops.intermediate to role ops_transformer;
 grant usage, create table, create view on schema ops.marts to role ops_transformer;
+grant usage, create table, create view on schema ops.features to role ops_transformer;
+-- The staffing risk model also runs as the transformer: dbt creates the ML tables and
+-- the model writes scores into them, staging files through a temporary stage.
+grant usage, create table, create stage, create file format on schema ops.ml
+    to role ops_transformer;
 
--- Reporter: marts only. dbt replaces tables on every build, and future grants apply to
--- each new table, so access survives rebuilds.
+-- Reporter: marts and scores, nothing else. dbt replaces tables on every build, and
+-- future grants apply to each new table, so access survives rebuilds.
 grant usage on schema ops.marts to role ops_reporter;
 grant select on all tables in schema ops.marts to role ops_reporter;
 grant select on all views in schema ops.marts to role ops_reporter;
 grant select on future tables in schema ops.marts to role ops_reporter;
 grant select on future views in schema ops.marts to role ops_reporter;
+-- And the risk scores, for reports that show them next to the marts.
+grant usage on schema ops.ml to role ops_reporter;
+grant select on all tables in schema ops.ml to role ops_reporter;
+grant select on future tables in schema ops.ml to role ops_reporter;
 
 
 -- Service users sign in with key pairs. TYPE = SERVICE blocks password login entirely.

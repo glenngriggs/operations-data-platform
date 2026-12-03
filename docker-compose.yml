@@ -1,5 +1,7 @@
-# Kafka (KRaft, one node), the event generator, and Airflow in standalone mode.
-# Start with: docker compose up -d --build   Airflow UI: http://localhost:8080
+# Kafka (KRaft, one node), the event generator, Airflow in standalone mode, the staffing
+# risk API and the MLflow UI.
+# Start with: docker compose up -d --build
+# Airflow: http://localhost:8080   API: http://localhost:8000/docs   MLflow: http://localhost:5000
 
 services:
   kafka:
@@ -33,7 +35,7 @@ services:
     build:
       context: .
       dockerfile: docker/generator.Dockerfile
-    command: ["--backfill-days", "${GENERATOR_BACKFILL_DAYS:-90}", "--continuous"]
+    command: ["--backfill-days", "${GENERATOR_BACKFILL_DAYS:-730}", "--continuous"]
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka:19092
       GENERATOR_SEED: ${GENERATOR_SEED:-42}
@@ -47,7 +49,14 @@ services:
     build:
       context: .
       dockerfile: docker/airflow.Dockerfile
-    command: standalone
+    # One slot in the warehouse pool: DuckDB takes one writer, and both DAGs use it.
+    command:
+      - bash
+      - -c
+      - >-
+        airflow db migrate
+        && airflow pools set warehouse 1 "DuckDB allows one writer at a time"
+        && exec airflow standalone
     # Files written to ./data belong to you on the host. Set AIRFLOW_UID in .env.
     user: "${AIRFLOW_UID:-50000}:0"
     ports:
@@ -63,12 +72,57 @@ services:
       WAREHOUSE: duckdb
       DUCKDB_PATH: /opt/ops/data/ops.duckdb
       DBT_SEND_ANONYMOUS_USAGE_STATS: "false"
+      # Enough for the whole backfill in the first run, so the first model trains on it.
+      LOADER_MAX_MESSAGES: ${LOADER_MAX_MESSAGES:-500000}
+      MODEL_DIR: /opt/ops/data/models
+      MLFLOW_TRACKING_URI: file:/opt/ops/data/mlruns
+      SERVING_PATH: /opt/ops/data/serving.duckdb
+      ALERT_COST_MISSED: ${ALERT_COST_MISSED:-10}
+      ALERT_COST_FALSE_ALERT: ${ALERT_COST_FALSE_ALERT:-1}
     volumes:
       - ./data:/opt/ops/data
       - airflow-home:/opt/airflow
     depends_on:
       kafka:
         condition: service_healthy
+
+  api:
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+    user: "${AIRFLOW_UID:-50000}:0"
+    ports:
+      - "8000:8000"
+    environment:
+      MODEL_DIR: /opt/ops/data/models
+      SERVING_PATH: /opt/ops/data/serving.duckdb
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    # Read only: the API reads the saved model and the serving snapshot, nothing else.
+    volumes:
+      - ./data:/opt/ops/data:ro
+
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v3.18.0
+    # Mounted at the same path as in the Airflow container, because the file store
+    # records artifact locations as absolute paths.
+    command:
+      - mlflow
+      - ui
+      - --backend-store-uri
+      - file:/opt/ops/data/mlruns
+      - --host
+      - 0.0.0.0
+      - --port
+      - "5000"
+    user: "${AIRFLOW_UID:-50000}:0"
+    ports:
+      - "5000:5000"
+    environment:
+      MLFLOW_ALLOW_FILE_STORE: "true"
+    # Writable: the file store creates its folder and default experiment on startup.
+    volumes:
+      - ./data:/opt/ops/data
+    restart: on-failure
 
 volumes:
   airflow-home:

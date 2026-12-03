@@ -28,7 +28,7 @@ jobs:
         run: python scripts/check_secrets.py
 
       - name: Install
-        run: pip install -e ".[dbt,dev]"
+        run: pip install -e ".[dbt,ml,api,dev]"
 
       - name: Lint
         run: |
@@ -39,9 +39,17 @@ jobs:
         run: pytest -q
 
       # Kafka is replaced by an in-memory consumer here; the loader code is the same.
+      # 120 days leaves enough history after the model's warm-up to train and test.
       - name: Backfill and dbt build against DuckDB
         run: |
-          python -m ops_platform.backfill --days 30
+          python -m ops_platform.backfill --days 120
           dbt build --project-dir dbt --profiles-dir dbt
           dbt source freshness --project-dir dbt --profiles-dir dbt
           dbt run-operation quality_summary --project-dir dbt --profiles-dir dbt
+
+      - name: Train, score and test the scores
+        run: |
+          python -m ops_platform.risk train
+          python -m ops_platform.risk score
+          dbt test --select source:ml --project-dir dbt --profiles-dir dbt
+          python -m ops_platform.risk report
