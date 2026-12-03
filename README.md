@@ -8,6 +8,15 @@ All data is synthetic and the company is fictional. People are IDs, not names, a
 
 CI publishes the latest [staffing risk report and dbt docs](https://glenngriggs.github.io/operations-data-platform/) on every push to main, built from a fresh 2-year backfill.
 
+<p align="center">
+  <img src="docs/images/dbt-lineage-compact.png" alt="dbt lineage graph from raw tables to model features" width="100%">
+</p>
+<p align="center">
+  <img src="docs/images/precision-recall.png" alt="Precision and recall of the model against the baseline" height="240">
+  <img src="docs/images/location-risk.png" alt="Weekly location risk for three locations" height="240">
+</p>
+<p align="center"><sub>The dbt lineage from raw events to model features, and two charts from the published staffing risk report.</sub></p>
+
 ## Overview
 
 The platform includes:
