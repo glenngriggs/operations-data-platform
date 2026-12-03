@@ -142,15 +142,15 @@ models:
         description: Display name of the region.
 
   - name: stg_locations
-    description: Group homes from the seed file, with types applied.
+    description: Locations from the seed file, with types applied.
     columns:
       - name: location_id
         description: Location code.
         data_tests: [unique, not_null]
       - name: location_name
-        description: Display name of the home.
+        description: Display name of the location.
       - name: region_id
-        description: Region the home belongs to.
+        description: Region the location belongs to.
         data_tests:
           - not_null
           - relationships:
@@ -160,10 +160,10 @@ models:
       - name: state
         description: Two-letter US state code.
       - name: capacity
-        description: Licensed number of beds.
+        description: Maximum number of residents at one time.
         data_tests: [not_null]
       - name: opened_on
-        description: Date the home opened.
+        description: Date the location opened.
 
   - name: stg_staff_roles
     description: Staff roles from the seed file.

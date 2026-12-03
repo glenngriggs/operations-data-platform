@@ -35,7 +35,7 @@ models:
               arguments:
                 other_column: capacity
       - name: capacity
-        description: Licensed beds that day. Sums to available bed days.
+        description: Capacity that day. Sums to capacity days.
         data_tests: [not_null]
       - name: available_beds
         description: capacity minus census.
@@ -104,7 +104,7 @@ models:
         data_tests: [not_null]
 
   - name: fct_incidents
-    description: One row per reported incident. Category and severity only; no clinical details.
+    description: One row per reported incident. Category and severity only; no free text.
     columns:
       - name: incident_id
         description: Incident ID.

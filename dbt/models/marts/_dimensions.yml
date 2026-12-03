@@ -32,13 +32,13 @@ models:
         description: The Monday that starts the ISO week.
 
   - name: dim_location
-    description: One row per group home, with its region.
+    description: One row per location, with its region.
     columns:
       - name: location_id
         description: Location code.
         data_tests: [unique, not_null]
       - name: location_name
-        description: Display name of the home.
+        description: Display name of the location.
       - name: region_id
         description: Region code.
         data_tests: [not_null]
@@ -48,10 +48,10 @@ models:
       - name: state
         description: Two-letter US state code.
       - name: capacity
-        description: Licensed number of beds.
+        description: Maximum number of residents at one time.
         data_tests: [not_null]
       - name: opened_on
-        description: Date the home opened.
+        description: Date the location opened.
 
   - name: dim_staff_role
     description: One row per staff role.

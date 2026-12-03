@@ -1,15 +1,15 @@
 # Operations Data Platform
 
-A data platform for a fictional residential care provider that runs group homes for adults with intellectual and developmental disabilities across several regions. A Python generator produces operational events (admissions, discharges, transfers, staff shifts, incidents), Kafka carries them to a warehouse, dbt turns them into tested models, and Airflow runs the pipeline every hour. The result is a star schema ready for Power BI.
+An event-driven operations data platform for a fictional company that runs capacity-limited sites across several regions. A Python generator produces operational events (admissions, discharges and transfers between sites, staff shifts, incidents), Kafka carries them to a warehouse, dbt turns them into tested models, and Airflow runs the pipeline every hour. The result is a star schema ready for Power BI.
 
-All data is synthetic and the company is fictional. Residents and staff are IDs, not names, and incidents carry a category and severity but no clinical details.
+All data is synthetic and the company is fictional. People are IDs, not names, and incidents carry a category and severity with no free text.
 
 ## Overview
 
 The platform includes:
 
 - A **generator** (Python) that:
-  - Simulates 12 homes in 3 regions one hour at a time and only emits events the rules allow: no admission into a full home, no discharge before admission, no overlapping shifts, every shift ends after it starts
+  - Simulates 12 sites in 3 regions one hour at a time and only emits events the rules allow: no admission into a full site, no discharge before admission, no overlapping shifts, every shift ends after it starts
   - Takes a seed, so the same seed and start date always produce the same events, event IDs included
   - Publishes a fixed backfill (90 days by default), and in continuous mode keeps publishing in real time afterwards
   - Sends each event to one of three topics by family, keyed by `location_id` so a location's events stay in order
@@ -24,7 +24,7 @@ The platform includes:
 - A **dbt project** that:
   - Builds staging, intermediate and marts layers on DuckDB or Snowflake
   - Produces `dim_date`, `dim_location`, `dim_staff_role`, `fct_census_daily`, `fct_shift_coverage` and `fct_incidents`
-  - Tests keys, enums and relationships, plus care rules: occupancy never exceeds capacity, no discharge before admission, no overlapping stays, incidents only for residents present
+  - Tests keys, enums and relationships, plus business rules: occupancy never exceeds capacity, no discharge before admission, no overlapping stays, incidents only for residents present
   - Checks source freshness and describes every model and column
 
 - An **Airflow DAG** that:
@@ -53,7 +53,7 @@ More detail on the design is in [docs/designs/operations-platform.md](docs/desig
 │   ├── settings.py            # Environment variable and logging helpers
 │   ├── backfill.py            # Backfill straight into the warehouse, without Kafka
 │   ├── generator/
-│   │   ├── simulation.py      # The group home simulation and its rules
+│   │   ├── simulation.py      # The site simulation and its rules
 │   │   ├── publisher.py       # Kafka producer and topic creation
 │   │   └── __main__.py        # CLI: backfill or continuous
 │   └── loader/

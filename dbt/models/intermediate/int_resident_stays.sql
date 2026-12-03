@@ -29,7 +29,7 @@ movements as (
     where event_type = 'resident_transferred'
 ),
 
--- A transfer leaves one home and enters another at the same instant, so at equal times
+-- A transfer leaves one location and enters another at the same instant, so at equal times
 -- the move out sorts first and ends the old stay before the new one starts. The window
 -- is repeated rather than named because Snowflake has no WINDOW clause.
 sequenced as (

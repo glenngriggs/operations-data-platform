@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "operations-data-platform"
 version = "0.1.0"
-description = "Synthetic care operations events through Kafka, DuckDB or Snowflake, and dbt"
+description = "Operations events through Kafka into DuckDB or Snowflake, modeled with dbt"
 requires-python = ">=3.12"
 dependencies = [
     "pydantic>=2.11,<3",

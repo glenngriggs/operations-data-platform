@@ -1,4 +1,4 @@
-"""Simulates group homes one hour at a time and emits the events that result.
+"""Simulates sites one hour at a time and emits the events that result.
 
 All randomness comes from one seeded random.Random, including event IDs, so a seed and a
 start time always produce the same events. Backfill and continuous mode both go through
@@ -132,7 +132,7 @@ class Simulation:
 
     def _simulate_hour(self, hour: datetime) -> None:
         # Draw everything that might happen this hour first, then apply it in time order,
-        # re-checking the rules at that moment. An earlier admission can fill the bed a
+        # re-checking the rules at that moment. An earlier admission can fill the place a
         # later one wanted, and an earlier discharge cancels that resident's later events.
         actions: list[_Action] = []
 
@@ -241,11 +241,11 @@ class Simulation:
             if weekday < 5:
                 self._staff_shift(loc.location_id, pool, "HM", day + timedelta(hours=9), 8, 1)
 
-        # Each regional nurse visits one home per weekday, in location order.
+        # Each regional nurse visits one location per weekday, in location order.
         for region, nurse in self._nurses.items():
-            homes = [loc.location_id for loc in self._locations if loc.region_id == region]
-            if weekday < min(5, len(homes)) and self.census(homes[weekday]) > 0:
-                self._staff_shift(homes[weekday], [nurse], "RN", day + timedelta(hours=10), 4, 1)
+            sites = [loc.location_id for loc in self._locations if loc.region_id == region]
+            if weekday < min(5, len(sites)) and self.census(sites[weekday]) > 0:
+                self._staff_shift(sites[weekday], [nurse], "RN", day + timedelta(hours=10), 4, 1)
 
     def _staff_shift(
         self,

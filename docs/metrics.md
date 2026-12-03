@@ -24,7 +24,7 @@ way.
 
 ```dax
 Resident Days = SUM ( fct_census_daily[census] )
-Available Bed Days = SUM ( fct_census_daily[capacity] )
+Capacity Days = SUM ( fct_census_daily[capacity] )
 Scheduled Hours = SUM ( fct_shift_coverage[scheduled_hours] )
 Worked Hours = SUM ( fct_shift_coverage[worked_hours] )
 Incidents = COUNTROWS ( fct_incidents )
@@ -32,19 +32,19 @@ Incidents = COUNTROWS ( fct_incidents )
 
 ## Occupancy rate
 
-**Definition:** resident days divided by available bed days over the selected period and
+**Definition:** resident days divided by capacity days over the selected period and
 locations.
 
 - A resident day is one resident present at a location at the end of a day (midnight
   census). A resident admitted and discharged on the same day counts zero; a resident
   transferred during a day counts once, at the new location.
-- An available bed day is one licensed bed at an open location for one day. Days before a
+- A capacity day is one unit of capacity at an open location for one day. Days before a
   location's `opened_on` are not in the fact.
-- Always divide the sums. Averaging daily rates would weight a 4-bed home the same as a
-  6-bed home.
+- Always divide the sums. Averaging daily rates would weight a location with capacity 4
+  the same as one with capacity 6.
 
 ```dax
-Occupancy Rate = DIVIDE ( [Resident Days], [Available Bed Days] )
+Occupancy Rate = DIVIDE ( [Resident Days], [Capacity Days] )
 ```
 
 SQL equivalent: `sum(census) / sum(capacity)` from `fct_census_daily`.
@@ -77,7 +77,7 @@ period, times 1,000.
 
 - Incidents are counted by `incident_date`, the UTC date the incident happened.
 - The denominator is the same resident days as in occupancy, so the rate is comparable
-  across homes of different sizes and periods of different lengths.
+  across locations of different sizes and periods of different lengths.
 - Filter on `fct_incidents[severity]` or `fct_incidents[is_serious]` to get the rate for a
   subset; the denominator does not change.
 

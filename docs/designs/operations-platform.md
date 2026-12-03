@@ -2,10 +2,11 @@
 
 ## Goal
 
-Give a fictional residential care provider a small, tested pipeline from operational
-events to a star schema that Power BI can read. The provider runs group homes for adults
-with intellectual and developmental disabilities in several regions. Every record is
-synthetic: residents and staff are IDs, and there are no free-text clinical notes.
+Give a fictional multi-site operator a small, tested pipeline from operational events
+to a star schema that Power BI can read. The company runs capacity-limited sites in
+several regions: people are admitted to a site, move between sites and leave, staff work
+shifts, and incidents are reported. Every record is synthetic: people are IDs, and
+incidents have no free text.
 
 The platform should run on one laptop for free (Kafka in Docker, DuckDB as the
 warehouse) and move to Snowflake by changing environment variables, not code.
@@ -96,15 +97,15 @@ Scheduled times sit on `shift_started` only. The actual start is that event's
 The generator is a simulation, not a random event spewer. It keeps the state of every
 location and enforces these rules:
 
-- A resident is admitted only when the location has a free bed
+- A resident is admitted only when the location has free capacity
 - A resident lives at one location at a time
 - Discharges, transfers and incidents only happen to a resident currently at that location
-- A transfer only happens when another location in the same region has a free bed
+- A transfer only happens when another location in the same region has free capacity
 - Every shift ends after it starts, and a staff member never works overlapping shifts,
   with at least 8 hours between shifts
 - DSP shifts per location follow the census at the start of the day (about one DSP per
   three residents on day and evening shifts, fewer overnight). House managers work
-  weekdays. One nurse per region visits one home per weekday
+  weekdays. One nurse per region visits one location per weekday
 
 It advances one simulated hour at a time and keeps future events (like the end of a shift
 that started earlier) in a priority queue. All randomness comes from one
