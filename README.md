@@ -1,8 +1,12 @@
 # Operations Data Platform
 
+[![ci](https://github.com/glenngriggs/operations-data-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/glenngriggs/operations-data-platform/actions/workflows/ci.yml)
+
 An event-driven operations data platform for a fictional company that runs capacity-limited sites across several regions. A Python generator produces operational events (admissions, discharges and transfers between sites, staff shifts and staffing, incidents), Kafka carries them to a warehouse, dbt turns them into tested models, and Airflow runs the pipeline every hour. The result is a star schema ready for Power BI, and a staffing risk model that flags shifts likely to come up short a week before they happen.
 
 All data is synthetic and the company is fictional. People are IDs, not names, and incidents carry a category and severity with no free text. The risk model scores shifts and locations, never individual employees.
+
+CI publishes the latest [staffing risk report and dbt docs](https://glenngriggs.github.io/operations-data-platform/) on every push to main, built from a fresh 2-year backfill.
 
 ## Overview
 
@@ -57,6 +61,23 @@ Delivery is at-least-once and writes are idempotent, so a crash, a replayed batc
 
 More detail on the design is in [docs/designs/operations-platform.md](docs/designs/operations-platform.md) and [docs/designs/staffing-risk.md](docs/designs/staffing-risk.md). The model's measured performance and limits are in [docs/model-card.md](docs/model-card.md).
 
+## Screenshots
+
+The dbt lineage, from the raw event tables through staging and the marts to the model features:
+
+![dbt lineage graph from raw tables to model features](docs/images/dbt-lineage.png)
+
+Two charts from the staffing risk report, on weeks the model never saw. The calibrated probabilities track the observed rate, running a little low at the top (left). The model also ranks understaffed shifts better than the historical-rate baseline (right):
+
+<p>
+  <img src="docs/images/reliability.png" alt="Reliability plot of predicted against observed understaffing" width="49%">
+  <img src="docs/images/precision-recall.png" alt="Precision and recall of the model against the baseline" width="49%">
+</p>
+
+Weekly location risk for the three locations that scored highest in the latest week. Two of them went above the elevated line in October and stayed there for most of November:
+
+![Weekly location risk for three locations](docs/images/location-risk.png)
+
 ## Project Structure
 
 ```
@@ -105,12 +126,15 @@ More detail on the design is in [docs/designs/operations-platform.md](docs/desig
 │   └── setup.sql              # Warehouse, database, schemas, roles and grants
 ├── docker/                    # Dockerfiles for the generator, Airflow and the API
 ├── docker-compose.yml         # Kafka, generator, Airflow, API, MLflow UI
+├── pages/
+│   └── index.html             # Landing page for the published report and dbt docs
 ├── scripts/
 │   ├── check_secrets.py       # Secret scan for tracked files
 │   └── install-git-hooks.sh   # Installs the scan as a pre-commit hook
 ├── tests/                     # Unit and end-to-end tests
 ├── docs/
 │   ├── designs/               # Design docs
+│   ├── images/                # README screenshots
 │   ├── data.md                # Synthetic staffing effects and volumes
 │   ├── model-card.md          # Staffing risk model performance and limits
 │   └── metrics.md             # KPI definitions and DAX measures
@@ -254,7 +278,7 @@ All settings are environment variables and can go in `.env`. The full list is in
 - The end-to-end tests (`-m e2e`) run a 14-day backfill through `dbt build`, freshness and the quality summary, and a 150-day backfill through `dbt build`, training, scoring, dbt tests on the scores, the report and the API, including that the API builds the same features as dbt
 - The DAG test is skipped unless Airflow is installed
 
-CI runs the secret scan, ruff, the test suite, and a 120-day backfill with `dbt build`, training, scoring, the score tests and the report on every push.
+CI runs the secret scan, ruff and the test suite on every push. It then runs a 2-year backfill through `dbt build`, training, scoring, the score tests and the report. On main, it also publishes the report and the dbt docs to GitHub Pages.
 
 ## Data Quality
 
