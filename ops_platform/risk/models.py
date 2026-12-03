@@ -49,6 +49,7 @@ def fit_lightgbm(X: pd.DataFrame, y: pd.Series, seed: int = 0) -> LGBMClassifier
 
 
 CANDIDATES = {"logistic_regression": fit_logistic, "lightgbm": fit_lightgbm}
+DISPLAY_NAMES = {"logistic_regression": "Logistic regression", "lightgbm": "LightGBM"}
 
 
 def predict_raw(model: Pipeline | LGBMClassifier, X: pd.DataFrame) -> np.ndarray:

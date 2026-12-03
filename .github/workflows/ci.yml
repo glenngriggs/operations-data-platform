@@ -39,10 +39,10 @@ jobs:
         run: pytest -q
 
       # Kafka is replaced by an in-memory consumer here; the loader code is the same.
-      # 120 days leaves enough history after the model's warm-up to train and test.
+      # Two years, as in Docker Compose, so the published report matches the model card.
       - name: Backfill and dbt build against DuckDB
         run: |
-          python -m ops_platform.backfill --days 120
+          python -m ops_platform.backfill --days 730
           dbt build --project-dir dbt --profiles-dir dbt
           dbt source freshness --project-dir dbt --profiles-dir dbt
           dbt run-operation quality_summary --project-dir dbt --profiles-dir dbt
@@ -53,3 +53,32 @@ jobs:
           python -m ops_platform.risk score
           dbt test --select source:ml --project-dir dbt --profiles-dir dbt
           python -m ops_platform.risk report
+
+      - name: Build the docs site
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          dbt docs generate --static --project-dir dbt --profiles-dir dbt
+          mkdir -p site/dbt
+          sed "s/BUILD_INFO/Built from ${GITHUB_SHA::7} on $(date -u +%Y-%m-%d)./" pages/index.html > site/index.html
+          cp dbt/target/static_index.html site/dbt/index.html
+          cp data/reports/staffing-risk.html site/report.html
+
+      - name: Upload the docs site
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  pages:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5

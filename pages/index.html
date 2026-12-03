@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Operations Data Platform</title>
+<style>
+  body { font: 16px/1.6 system-ui, sans-serif; color: #191919; max-width: 680px;
+         margin: 48px auto; padding: 0 20px; }
+  h1 { font-size: 26px; margin-bottom: 4px; }
+  .muted { color: #666666; font-size: 14px; }
+  ul { padding-left: 20px; }
+  li { margin: 12px 0; }
+  a { color: #1b64be; }
+</style>
+</head>
+<body>
+<h1>Operations Data Platform</h1>
+<p class="muted">BUILD_INFO</p>
+
+<p>
+  CI builds these pages on every push to main. It runs a 2-year synthetic backfill, builds
+  the dbt project, then trains and scores the staffing risk model. The company and its
+  data are made up.
+</p>
+
+<ul>
+  <li>
+    <a href="report.html">Staffing risk report</a>: calibration, precision and recall
+    against the baseline, performance by region and location size, what drives the
+    score, and weekly location risk.
+  </li>
+  <li>
+    <a href="dbt/index.html">dbt docs</a>: every model and column with its tests, and the
+    lineage graph from raw events through the marts to the model features.
+  </li>
+</ul>
+
+<p>
+  The code, design docs and model card are in the
+  <a href="https://github.com/glenngriggs/operations-data-platform">repository</a>.
+</p>
+</body>
+</html>

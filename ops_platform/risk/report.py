@@ -16,7 +16,7 @@ from ops_platform.risk import location, plots
 from ops_platform.risk.bundle import ModelBundle
 from ops_platform.risk.dataset import FEATURES, LABEL, load_slots, prepare
 from ops_platform.risk.explain import LABELS, shap_values
-from ops_platform.risk.models import alert_metrics, evaluate
+from ops_platform.risk.models import DISPLAY_NAMES, alert_metrics, evaluate
 from ops_platform.risk.train import performance_by_group
 
 log = logging.getLogger(__name__)
@@ -33,8 +33,7 @@ h2 { font-size: 16px; margin-top: 32px; }
 .charts { display: flex; flex-wrap: wrap; gap: 16px; }
 img { max-width: 100%; }
 table { border-collapse: collapse; margin: 8px 0; }
-th, td { padding: 4px 12px; border-bottom: 1px solid #e6e6e6; text-align: right; }
-th:first-child, td:first-child { text-align: left; }
+th, td { padding: 4px 12px; border-bottom: 1px solid #e6e6e6; text-align: left; }
 th { color: #666666; font-weight: 600; }
 """
 
@@ -46,11 +45,31 @@ def _image(fig: Figure) -> str:
     return f'<img src="data:image/png;base64,{encoded}" alt="">'
 
 
+HEADERS = {
+    "model": "Model",
+    "pr_auc": "PR-AUC",
+    "brier": "Brier",
+    "positive_rate": "Positive rate",
+    "group_by": "By",
+    "group": "Group",
+    "slots": "Slots",
+    "alert_rate": "Alert rate",
+    "precision": "Precision",
+    "recall": "Recall",
+    "location_id": "Location",
+    "risk_score": "Risk score",
+    "is_elevated": "Elevated",
+    "top_signals": "Top signals",
+}
+
+
 def _table(frame: pd.DataFrame) -> str:
+    frame = frame.replace({True: "yes", False: ""}).rename(columns=HEADERS)
     return frame.to_html(index=False, float_format=lambda v: f"{v:.3f}", border=0)
 
 
 def build(warehouse: Warehouse, bundle: ModelBundle, now: datetime) -> str:
+    name = DISPLAY_NAMES[bundle.model_name]
     test = bundle.backtest
     y = test[LABEL].to_numpy(dtype=int)
     p = test["probability"].to_numpy()
@@ -59,7 +78,7 @@ def build(warehouse: Warehouse, bundle: ModelBundle, now: datetime) -> str:
     summary = pd.DataFrame(
         [
             {"model": "Baseline (location and shift type rate)", **evaluate(y, p_baseline)},
-            {"model": f"{bundle.model_name}, calibrated", **evaluate(y, p)},
+            {"model": f"{name}, calibrated", **evaluate(y, p)},
         ]
     )
     alerts = alert_metrics(y, p, bundle.threshold)
@@ -84,7 +103,7 @@ def build(warehouse: Warehouse, bundle: ModelBundle, now: datetime) -> str:
 
     sections = [
         "<h1>Staffing risk report</h1>",
-        f"<p class=muted>Model {bundle.version} ({html.escape(bundle.model_name)}),"
+        f"<p class=muted>Model {bundle.version} ({html.escape(name)}),"
         f" generated {now:%Y-%m-%d %H:%M} UTC.</p>",
         "<h2>Shift understaffing model</h2>",
         f"<p>Results come from the backtest: {len(test)} closed slots from"
@@ -98,7 +117,7 @@ def build(warehouse: Warehouse, bundle: ModelBundle, now: datetime) -> str:
         f" and recall {alerts['recall']:.1%}.</p>",
         '<div class="charts">',
         _image(plots.reliability(y, p)),
-        _image(plots.pr_curves(y, {"Baseline": p_baseline, bundle.model_name: p})),
+        _image(plots.pr_curves(y, {"Baseline": p_baseline, name: p})),
         "</div>",
         "<h2>Performance by region and location size</h2>",
         _table(groups),
