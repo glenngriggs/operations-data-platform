@@ -2,11 +2,11 @@
 
 [![ci](https://github.com/glenngriggs/operations-data-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/glenngriggs/operations-data-platform/actions/workflows/ci.yml)
 
-An event-driven operations data platform for a fictional company that runs capacity-limited sites across several regions. A Python generator produces operational events (admissions, discharges and transfers between sites, staff shifts and staffing, incidents), Kafka carries them to a warehouse, dbt turns them into tested models, and Airflow runs the pipeline every hour. The result is a star schema ready for Power BI, and a staffing risk model that flags shifts likely to come up short a week before they happen.
+An event-driven operations data platform for a fictional company that runs capacity-limited sites across several regions. A Python generator produces operational events (admissions, discharges and transfers between sites, staff shifts and staffing, incidents), Kafka carries them to a warehouse, dbt turns them into tested models, and Airflow runs the pipeline every hour. The end result is a star schema for Power BI and a staffing risk model that flags shifts likely to be understaffed a week in advance.
 
-All data is synthetic and the company is fictional. People are IDs, not names, and incidents carry a category and severity with no free text. The risk model scores shifts and locations, never individual employees.
+All data is synthetic and the company is fictional. People are identified by ID instead of name, and incidents only have a category and severity (no free text). The risk model scores shifts and locations, not individual employees.
 
-CI publishes the latest [staffing risk report and dbt docs](https://glenngriggs.github.io/operations-data-platform/) on every push to main, built from a fresh 2-year backfill.
+On every push to main, CI runs a fresh 2-year backfill and publishes the latest [staffing risk report and dbt docs](https://glenngriggs.github.io/operations-data-platform/).
 
 <p align="center">
   <img src="docs/images/dbt-lineage-compact.png" alt="dbt lineage graph from raw tables to model features" width="100%">
@@ -15,7 +15,7 @@ CI publishes the latest [staffing risk report and dbt docs](https://glenngriggs.
   <img src="docs/images/precision-recall.png" alt="Precision and recall of the model against the baseline" height="240">
   <img src="docs/images/location-risk.png" alt="Weekly location risk for three locations" height="240">
 </p>
-<p align="center"><sub>The dbt lineage from raw events to model features, and two charts from the published staffing risk report.</sub></p>
+<p align="center"><sub>Top: dbt lineage from raw events to model features. Bottom: two charts from the staffing risk report.</sub></p>
 
 ## Overview
 
@@ -24,29 +24,29 @@ The platform includes:
 - A **generator** (Python) that:
   - Simulates 12 sites in 3 regions one hour at a time and only emits events the rules allow: no admission into a full site, no discharge before admission, no overlapping shifts, every shift ends after it starts
   - Takes a seed, so the same seed and start date always produce the same events, event IDs included
-  - Publishes each staffing slot a week ahead, reports how it was staffed once it ends, and reports weekly headcount and turnover per location, with call-out effects of known direction ([docs/data.md](docs/data.md))
-  - Publishes a fixed backfill (2 years in Docker Compose), and in continuous mode keeps publishing in real time afterwards
+  - Publishes each staffing slot a week ahead, reports how it was staffed once it ends, and reports weekly headcount and turnover per location. Call-out rates are driven by a few known effects, described in [docs/data.md](docs/data.md)
+  - Publishes a fixed backfill (2 years in Docker Compose), then keeps publishing in real time when run in continuous mode
   - Sends each event to one of four topics by family, keyed by `location_id` so a location's events stay in order
 
 - A **loader** (Python) that:
   - Consumes a bounded batch (a message count, a time limit, or an idle timeout) so Airflow can schedule it
-  - Validates every message against the same Pydantic models the generator uses, and sets aside invalid ones in a rejected table
+  - Validates every message against the same Pydantic models the generator uses, and writes invalid ones to a rejected table
   - Writes to append-only raw tables and skips any `event_id` it already has
   - Commits Kafka offsets only after the warehouse write succeeds (at-least-once delivery)
-  - Writes to DuckDB by default, or to Snowflake through environment variables, behind one small interface
+  - Writes to DuckDB by default, or to Snowflake if set through environment variables, using the same interface for both
 
 - A **dbt project** that:
   - Builds staging, intermediate and marts layers on DuckDB or Snowflake
   - Produces `dim_date`, `dim_location`, `dim_staff_role`, `fct_census_daily`, `fct_shift_coverage`, `fct_incidents`, `fct_shift_staffing` and `fct_location_staffing_weekly`
-  - Builds model features in a separate `features` schema, each one as of the moment the shift was published
+  - Builds model features in a separate `features` schema, using only data that was available when the shift was published
   - Tests keys, enums and relationships, plus business rules: occupancy never exceeds capacity, no discharge before admission, no overlapping stays, incidents only for residents present
   - Checks source freshness and describes every model and column
 
 - A **staffing risk model** (Python) that:
   - Predicts, a week ahead, the probability that a shift ends up with fewer staff than it needs, with an alert flag and the top reasons from SHAP
-  - Compares logistic regression and LightGBM against a historical-rate baseline on a time-based split, then calibrates the chosen model and sets the alert threshold from the cost of a miss against a false alert
+  - Compares logistic regression and LightGBM against a historical-rate baseline on a time-based split, then calibrates the chosen model and sets the alert threshold based on the cost of a missed shift compared to a false alert
   - Scores each location weekly with rolling z-scores of call-outs, understaffing, agency use, overtime, turnover and open positions
-  - Writes scores back to the warehouse with the model version and scoring time, logs every training run to MLflow, and retrains when input drift (PSI) or model age calls for it
+  - Writes scores back to the warehouse with the model version and scoring time, logs every training run to MLflow, and retrains when input drift (PSI) or the model's age passes a threshold
   - Writes an HTML report: calibration, precision and recall, performance by region and location size, top features and location risk trends
 
 - A **FastAPI service** that scores a week of planned shifts for a location and returns the latest location risk
@@ -54,7 +54,7 @@ The platform includes:
 - Two **Airflow DAGs** that:
   - Run hourly: load a batch, check freshness, `dbt build` for seeds, staging, intermediate, marts and features as separate tasks, score staffing risk, test the scores, then log a short data quality summary
   - Stop a later layer from building when an earlier layer's tests fail
-  - Run weekly: check drift, and retrain, rescore and write the report only when it is needed
+  - Run weekly: check drift, and only retrain, rescore and write the report if needed
 
 ```
 generator ──▶ Kafka ──▶ loader ──▶ raw tables ──▶ staging ──▶ intermediate ──▶ marts ──▶ Power BI
@@ -66,7 +66,7 @@ generator ──▶ Kafka ──▶ loader ──▶ raw tables ──▶ stagin
                                                   FastAPI, report
 ```
 
-Delivery is at-least-once and writes are idempotent, so a crash, a replayed batch or a rerun of the whole backfill never duplicates or loses an event in the warehouse. KPI definitions for Power BI are in [docs/metrics.md](docs/metrics.md).
+Delivery is at-least-once and writes are idempotent, so if there's a crash, a replayed batch or a full backfill rerun, events in the warehouse don't get duplicated or lost. KPI definitions for Power BI are in [docs/metrics.md](docs/metrics.md).
 
 More detail on the design is in [docs/designs/operations-platform.md](docs/designs/operations-platform.md) and [docs/designs/staffing-risk.md](docs/designs/staffing-risk.md). The model's measured performance and limits are in [docs/model-card.md](docs/model-card.md).
 
@@ -76,7 +76,7 @@ The dbt lineage, from the raw event tables through staging and the marts to the 
 
 ![dbt lineage graph from raw tables to model features](docs/images/dbt-lineage.png)
 
-Two charts from the staffing risk report, on weeks the model never saw. The calibrated probabilities track the observed rate, running a little low at the top (left). The model also ranks understaffed shifts better than the historical-rate baseline (right):
+Two charts from the staffing risk report, on weeks held out from training. The calibrated probabilities are close to the observed rate, though a bit low at the high end (left). The model also ranks understaffed shifts better than the historical-rate baseline (right):
 
 <p>
   <img src="docs/images/reliability.png" alt="Reliability plot of predicted against observed understaffing" width="49%">
@@ -176,7 +176,7 @@ sed -i "s/^AIRFLOW_UID=.*/AIRFLOW_UID=$(id -u)/" .env
 docker compose up -d --build
 ```
 
-This starts Kafka, the generator, Airflow, the risk API and the MLflow UI. The generator publishes 2 years of history and then keeps publishing new events as they happen. Both DAGs are unpaused, and the hourly one starts with a run right away. The first run loads the history, trains a first model and scores the coming week. Open http://localhost:8080 to watch it, or trigger a run:
+This starts Kafka, the generator, Airflow, the risk API and the MLflow UI. The generator publishes 2 years of history and then keeps publishing new events as they happen. Both DAGs start unpaused, and the hourly one runs right away. The first run loads the history, trains a first model and scores the coming week. Open http://localhost:8080 to watch it, or trigger a run:
 
 ```bash
 docker compose exec airflow airflow dags trigger operations_pipeline
@@ -200,7 +200,7 @@ curl -s -X POST localhost:8000/shift-risk/week -H 'Content-Type: application/jso
   "shifts": [{"shift_date": "2026-12-07", "shift_type": "overnight", "required_staff": 2, "scheduled_staff": 1}]}'
 ```
 
-Restarting the generator on the same day publishes the same history again with the same event IDs, and the loader skips all of it. To start over, run `docker compose down -v` and delete everything in `data/`.
+If you restart the generator on the same day, it republishes the same history with the same event IDs, and the loader skips all of it. To start over, run `docker compose down -v` and delete everything in `data/`.
 
 ### Without Docker
 
@@ -216,7 +216,7 @@ Restarting the generator on the same day publishes the same history again with t
 .venv/bin/uvicorn ops_platform.api.app:app      # http://localhost:8000/docs
 ```
 
-The backfill command runs the simulation and passes the events to the loader through an in-memory consumer instead of Kafka. Everything after the broker is the same code. With a Kafka broker of your own on `localhost:9092`, the two halves run separately:
+The backfill command runs the simulation and passes the events to the loader through an in-memory consumer instead of Kafka. The code after the broker is the same either way. If you have your own Kafka broker on `localhost:9092`, you can run the generator and loader separately:
 
 ```bash
 .venv/bin/python -m ops_platform.generator --backfill-days 90
@@ -245,13 +245,13 @@ The backfill command runs the simulation and passes the events to the loader thr
    WAREHOUSE=snowflake .venv/bin/dbt build --project-dir dbt --profiles-dir dbt
    ```
 
-The loader connects as the loader user, and dbt and the risk model as the transformer user, so each only has the access its role grants. Give `OPS_REPORTER` to the people or service account that read reports.
+The loader connects as the loader user, and dbt and the risk model as the transformer user, so each one only has the access its role grants. Grant `OPS_REPORTER` to whoever needs to read reports.
 
 The loader shares its SQL between DuckDB and Snowflake, and the dbt models use portable SQL, so the same project runs on either. Tests and CI run on DuckDB.
 
 ### Configuration
 
-All settings are environment variables and can go in `.env`. The full list is in [.env.example](.env.example). The most common ones:
+All settings are environment variables and can go in `.env`. The full list is in [.env.example](.env.example). The most common ones are:
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -280,7 +280,7 @@ All settings are environment variables and can go in `.env`. The full list is in
 ```
 
 - Generator tests replay a 90-day backfill and check capacity, resident movements, incidents and shift overlaps, and that a seed reproduces the same events. Staffing tests check that slots are published a week ahead and closed once, that weekly headcounts add up, and, over 2 years, that every documented effect raises understaffing
-- Loader tests use an in-memory consumer instead of a broker. They cover loading the same events twice, duplicates inside one batch, offsets left alone when a write fails, and a crash halfway through a run with nothing lost or doubled
+- Loader tests use an in-memory consumer instead of a broker. They cover loading the same events twice, duplicates inside one batch, offsets not being committed when a write fails, and a crash halfway through a run with nothing lost or doubled
 - The leakage test builds the features twice, from all events and from only what was known at a cutoff, and fails if any slot's features differ
 - Risk tests cover the time split, the threshold, PSI and the retrain rule, that location risk ignores later weeks, and that scores are written once per slot and model version
 - API tests check request validation: one Monday-to-Sunday week, valid shift types, scheduled staff within required, no duplicates
@@ -298,12 +298,12 @@ CI runs the secret scan, ruff and the test suite on every push. It then runs a 2
 
 ## Security
 
-- No secrets are in the repository. `.env`, key files and the DuckDB file are git-ignored
+- There are no secrets in the repository. `.env`, key files and the DuckDB file are git-ignored
 - `python scripts/check_secrets.py` scans tracked files for keys and passwords, and `sh scripts/install-git-hooks.sh` runs it before each commit
 - Snowflake service users sign in with key pairs only, and each role gets the least access it needs: the loader writes `RAW`, dbt reads `RAW` and writes the model schemas, reporting reads `MARTS`
 - The API reads only the saved model and a serving snapshot, mounted read-only, and has no warehouse credentials
-- No model scores or ranks individual employees; the reasons are in the design doc
-- The Compose setup turns off Airflow login, and the API and MLflow UI have no authentication. It is meant for a laptop only
+- None of the models score or rank individual employees (the design doc explains why)
+- The Compose setup turns off Airflow login, and the API and MLflow UI have no authentication. It's only meant to run locally
 
 ## References
 
