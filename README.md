@@ -2,7 +2,7 @@
 
 [![ci](https://github.com/glenngriggs/operations-data-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/glenngriggs/operations-data-platform/actions/workflows/ci.yml)
 
-An event-driven operations data platform for a fictional company that runs capacity-limited sites across several regions. A Python generator produces operational events (admissions, discharges and transfers between sites, staff shifts and staffing, incidents), Kafka carries them to a warehouse, dbt turns them into tested models, and Airflow runs the pipeline every hour. The end result is a star schema for Power BI and a staffing risk model that flags shifts likely to be understaffed a week in advance.
+An event-driven operations data platform for a fictional company that runs capacity-limited sites across several regions. A Python generator produces operational events (admissions, discharges and transfers between sites, staff shifts and staffing, incidents), Kafka carries them to a warehouse, dbt turns them into tested models, and Airflow runs the pipeline every hour. The end result is a star schema for Power BI and a staffing risk model that flags shifts likely to be understaffed a week in advance. For the risk ML model, logistic regression and LightGBM are compared on past weeks, and the better one gives each shift a calibrated probability along with its top reasons (from SHAP).
 
 All data is synthetic and the company is fictional. People are identified by ID instead of name, and incidents only have a category and severity (no free text). The risk model scores shifts and locations, not individual employees.
 
@@ -68,7 +68,13 @@ generator ──▶ Kafka ──▶ loader ──▶ raw tables ──▶ stagin
 
 Delivery is at-least-once and writes are idempotent, so if there's a crash, a replayed batch or a full backfill rerun, events in the warehouse don't get duplicated or lost. KPI definitions for Power BI are in [docs/metrics.md](docs/metrics.md).
 
-More detail on the design is in [docs/designs/operations-platform.md](docs/designs/operations-platform.md) and [docs/designs/staffing-risk.md](docs/designs/staffing-risk.md). The model's measured performance and limits are in [docs/model-card.md](docs/model-card.md).
+More detail on the design is in [docs/designs/operations-platform.md](docs/designs/operations-platform.md) and [docs/designs/staffing-risk.md](docs/designs/staffing-risk.md).
+
+## Staffing Risk ML Model
+
+Each staffing slot (a location, date and shift type) is scored when its schedule is published, 7 days before the shift. The inputs are things a scheduler would know at that point: how many staff the slot needs and how many are scheduled, the calendar, and the location's recent history of call-outs, understaffing, agency use, overtime, turnover and open positions. Logistic regression and LightGBM are both trained on the oldest data, and whichever does better on the next few months is calibrated and kept. The newest months are only used at the end, to compare it against a simple baseline: the historical understaffing rate for the same location and shift type.
+
+On a 2-year backfill, LightGBM was chosen and beat the baseline's PR-AUC by about 40% (0.121 against 0.088). At the default threshold it flags about 1 in 10 slots, and those slots end up understaffed about 2.6 times as often as average. The full numbers and the model's limits are in [docs/model-card.md](docs/model-card.md).
 
 ## Screenshots
 
